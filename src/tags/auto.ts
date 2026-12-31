@@ -189,7 +189,8 @@ function simpleCommands(script: string): string[][] {
   }
   return lines
     .join('\n')
-    .replace(/'[^']*(?:'|$)|"(?:[^"\\]|\\[^])*(?:"|$)/g, (quoted) => {
+    // No `$` after the second one: a lone backslash at the end would make it rescan from every quote.
+    .replace(/'[^']*(?:'|$)|"(?:[^"\\]|\\[^])*"?/g, (quoted) => {
       const text = quoted.slice(1, -1);
       return /^[\w@./:=<>~^,[\]-]+$/.test(text) ? text : '_';
     })
