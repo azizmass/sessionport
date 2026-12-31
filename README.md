@@ -202,6 +202,31 @@ sessionport cleanup opencode          # delete all orphans
 sessionport cleanup opencode --dry-run  # list without deleting
 ```
 
+### `sessionport diff <session-a> <session-b>`
+
+Compare two sessions, from the same tool or different ones: which messages, tool
+calls and files were added, removed or changed, how the token counts differ, and
+a line-by-line diff. Messages are matched by content, so a session and its
+imported copy line up.
+
+| Option | Default | Description |
+|---|---|---|
+| `-s, --source` | every tool | Tool to look bare ids up in (or write `claude:<id>`) |
+| `-f, --format` | `terminal` | `terminal` or `html` (one self-contained side-by-side page) |
+| `-o, --out` | — | File to write; `html` defaults to `./export/diff_<a>_<b>.html` |
+| `--summary` | — | Only the totals, tool calls, files and tokens |
+| `--compacted` | — | Compare one session with its own compacted form |
+
+```bash
+sessionport diff claude:<id> opencode:<id>
+sessionport diff <id> <id> --format html --out diff.html
+sessionport diff claude:<id> --compacted --summary   # what would compaction drop?
+```
+
+Very long output is shortened: 200 lines per entry, 400 characters per line and
+50,000 lines overall. The totals always cover everything. A file counts as
+missing from a compacted session when compaction cut its path off.
+
 ## Modes
 
 | Mode | Description |
