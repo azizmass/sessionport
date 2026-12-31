@@ -4,18 +4,14 @@ import { join, resolve, dirname } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { ClaudeReader } from '../readers/claude.js';
-import { OpenCodeReader } from '../readers/opencode.js';
 import { CodexReader } from '../readers/codex.js';
-import type { Reader } from '../readers/types.js';
+import { getImporter, getReader } from '../tools.js';
 import { compactSession } from '../render/compact.js';
 import { renderJson } from '../render/json.js';
 import { renderMarkdown } from '../render/markdown.js';
 import { renderSeed } from '../render/seeds.js';
 import type { SeedTarget } from '../render/seeds.js';
 import type { SessionIR } from '../ir/types.js';
-import { ClaudeImporter } from '../importers/claude.js';
-import { OpenCodeImporter } from '../importers/opencode.js';
-import { CodexImporter } from '../importers/codex.js';
 import type { ImportResult } from '../importers/types.js';
 import { displayTitle, formatSessionTime } from '../ir/normalize.js';
 import { extractPlans, selectPlans } from '../ir/plan.js';
@@ -29,15 +25,6 @@ function packageVersion(): string {
     return JSON.parse(readFileSync(join(here, '..', '..', 'package.json'), 'utf-8')).version;
   } catch {
     return '0.0.0';
-  }
-}
-
-function getReader(source: string): Reader {
-  switch (source) {
-    case 'claude': return new ClaudeReader();
-    case 'opencode': return new OpenCodeReader();
-    case 'codex': return new CodexReader();
-    default: throw new Error(`Unknown source: ${source}. Use: claude, opencode, codex`);
   }
 }
 
@@ -198,26 +185,7 @@ function importSession(
   let result: ImportResult;
 
   try {
-    switch (targetTool) {
-      case 'claude': {
-        const importer = new ClaudeImporter();
-        result = importer.importSession(finalSession);
-        break;
-      }
-      case 'opencode': {
-        const importer = new OpenCodeImporter();
-        result = importer.importSession(finalSession);
-        break;
-      }
-      case 'codex': {
-        const importer = new CodexImporter();
-        result = importer.importSession(finalSession);
-        break;
-      }
-      default:
-        console.error(`Unknown import target: ${targetTool}. Use: claude, opencode, codex`);
-        process.exit(1);
-    }
+    result = getImporter(targetTool).importSession(finalSession);
     console.log(`✅ Imported "${session.title}" → ${targetTool}`);
     console.log(`   Messages: ${result.messageCount}`);
     printActivation(targetTool, result);
@@ -272,25 +240,7 @@ function exportPlan(
 
   let result: ImportResult;
   try {
-    switch (target) {
-      case 'opencode': {
-        result = new OpenCodeImporter().importSession(planIR);
-        break;
-      }
-      case 'claude': {
-        result = new ClaudeImporter().importSession(planIR);
-        break;
-      }
-      case 'codex': {
-        result = new CodexImporter().importSession(planIR);
-        break;
-      }
-      default:
-        console.error(
-          `Unknown plan target: ${target}. Use: opencode, claude, codex, markdown, stdout`,
-        );
-        process.exit(1);
-    }
+    result = getImporter(target).importSession(planIR);
   } catch (err) {
     console.error(`❌ Plan export failed: ${(err as Error).message}`);
     process.exit(1);

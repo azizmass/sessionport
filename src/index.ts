@@ -18,3 +18,7 @@ export { OpenCodeImporter } from './importers/opencode.js';
 export { CodexImporter } from './importers/codex.js';
 export type { Importer, ImportResult } from './importers/types.js';
 export { opencodeSessionId, opencodeMessageId, opencodePartId, opencodeEventId, opencodeSlug, claudeUuid, claudeProjectSlug, codexSessionId, codexTurnId, codexCallId, codexToolCallId } from './importers/ids.js';
+export { getReader, getImporter, readSessions, sourceNames } from './tools.js';
+export type { LoadedSession } from './tools.js';
+export { callFiles, touchedFiles } from './ir/files.js';
+export type { TouchedFiles } from './ir/files.js';
