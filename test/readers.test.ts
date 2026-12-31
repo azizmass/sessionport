@@ -106,7 +106,7 @@ describe('CodexReader', () => {
     expect(session.sourceTool).toBe('codex');
     expect(session.messages.length).toBe(3);
     expect(session.messages[0].role).toBe('user');
-    expect(session.messages[0].parts.some((p) => p.kind === 'reasoning')).toBe(true);
+    expect(session.messages[1].parts.some((p) => p.kind === 'reasoning')).toBe(true);
     expect(session.messages[1].parts.some((p) => p.kind === 'tool_call')).toBe(true);
     expect(session.model?.provider).toBe('openai');
   });
@@ -292,7 +292,7 @@ describe('CodexReader', () => {
     );
 
     const session = new CodexReader(dir).readFromFile(fp);
-    const part = session.messages[0].parts[0];
+    const part = session.messages.at(-1)!.parts[0];
     expect(part.kind).toBe('reasoning');
     expect((part as { text: string }).text).toBe(reasoning);
 

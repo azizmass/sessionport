@@ -72,6 +72,28 @@ describe('all import paths', () => {
     expect(content(ported)).toEqual(before);
   });
 
+  it('keeps reasoning on the assistant turn it came from through Codex', () => {
+    const base = read.claude();
+    const reasoning = (text: string) => ({ kind: 'reasoning' as const, text });
+    const ported = port.codex({
+      ...base,
+      messages: [
+        { id: '1', role: 'user', timestamp: 1, parts: [{ kind: 'text', text: 'Do A.' }] },
+        { id: '2', role: 'assistant', timestamp: 2, parts: [reasoning('Think A.'), { kind: 'tool_call', id: 'a', name: 'Bash', input: {} }] },
+        { id: '3', role: 'user', timestamp: 3, parts: [{ kind: 'text', text: 'Stop, do B.' }] },
+        { id: '4', role: 'assistant', timestamp: 4, parts: [reasoning('Think B.')] },
+      ],
+    });
+    const kinds = ported.messages.map((m) => [m.role, ...m.parts.map((p) => (p.kind === 'reasoning' ? p.text : p.kind))]);
+    expect(kinds).toEqual([
+      ['user', 'text'],
+      ['assistant', 'Think A.', 'tool_call'],
+      ['user', 'tool_result'],
+      ['user', 'text'],
+      ['assistant', 'Think B.'],
+    ]);
+  });
+
   it('reads the function_call items Codex writes for its built-in tools', () => {
     const file = join(FIXTURES, 'codex-function-call.jsonl');
     expect(readFileSync(file, 'utf-8')).toContain('"function_call"');
