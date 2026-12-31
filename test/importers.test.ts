@@ -541,7 +541,7 @@ describe('CodexImporter', () => {
     expect(provider('model = "m"\n[profiles.x]\nmodel_provider = "other"\n')).toBe('openai');
   });
 
-  it('keeps long tool output whole and answers a call that never finished', () => {
+  it('keeps long tool output whole, answers an unfinished call and writes names the API accepts', () => {
     const result = new CodexImporter(tmpDir).importSession(
       makeMinimalSession({
         messages: [
@@ -550,7 +550,7 @@ describe('CodexImporter', () => {
             parts: [
               { kind: 'tool_call' as const, id: 'a', name: 'Read', input: { file_path: '/x' } },
               { kind: 'tool_result' as const, toolCallId: 'a', content: 'x'.repeat(20000) },
-              { kind: 'tool_call' as const, id: 'b', name: 'Bash', input: { command: 'sleep 1' } },
+              { kind: 'tool_call' as const, id: 'b', name: 'my server.look/up' + 'n'.repeat(80), input: { command: 'sleep 1' } },
             ],
           },
         ],
@@ -560,6 +560,8 @@ describe('CodexImporter', () => {
     const calls = lines.filter((p) => p.type === 'custom_tool_call');
     const outputs = lines.filter((p) => p.type === 'custom_tool_call_output');
     expect(outputs.map((p) => p.call_id)).toEqual(calls.map((p) => p.call_id));
+    expect(calls[1].name).toMatch(/^my_server_look_upn+$/);
+    expect(calls[1].name).toHaveLength(64);
     expect(outputs[0].output[0].text).toHaveLength(20000);
     expect(outputs[1].output[0].text).toContain('No tool output captured');
   });

@@ -144,7 +144,8 @@ export class CodexImporter implements Importer {
           id: codexToolCallId(),
           status: 'completed',
           call_id: callId,
-          name: pair.call.name || 'exec',
+          // The API rejects the whole session over one name outside this shape.
+          name: (pair.call.name || 'exec').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64),
           input: typeof pair.call.input === 'string' ? pair.call.input : JSON.stringify(pair.call.input ?? {}),
         });
 
