@@ -229,12 +229,18 @@ interface V2Model {
   variant?: string;
 }
 
-function hasTable(db: Database.Database, name: string): boolean {
+export function hasTable(db: Database.Database, name: string): boolean {
   return (
     db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(name) !== undefined
   );
+}
+
+/** One copy of the database as it was before sessionport first wrote to it. */
+export function backupDatabase(dbPath: string): void {
+  const backupPath = dbPath + '.sessionport-backup';
+  if (!existsSync(backupPath)) copyFileSync(dbPath, backupPath);
 }
 
 function sha1(value: string): string {
@@ -279,7 +285,7 @@ function gitRemoteKey(remote: string): string | undefined {
 }
 
 /** The project id OpenCode itself would use for this directory. */
-function resolveProject(
+export function resolveProject(
   db: Database.Database,
   cwd: string,
   now: number,
@@ -650,10 +656,7 @@ export class OpenCodeImporter implements Importer {
       );
     }
 
-    const backupPath = this.dbPath + '.sessionport-backup';
-    if (!existsSync(backupPath)) {
-      copyFileSync(this.dbPath, backupPath);
-    }
+    backupDatabase(this.dbPath);
 
     const opencodeDir = join(this.dbPath, '..');
     const storageDir = join(opencodeDir, 'storage');

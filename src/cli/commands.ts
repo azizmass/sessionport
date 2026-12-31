@@ -21,6 +21,7 @@ import { registerGraph } from './graph.js';
 import { registerAnalytics } from './analytics.js';
 import { getTags, sessionKey, sessionsWithTag } from '../tags/store.js';
 import { registerTags } from './tags.js';
+import { registerSync } from './sync.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -436,6 +437,7 @@ export function createProgram(): Command {
   registerGraph(program);
   registerAnalytics(program);
   registerTags(program);
+  registerSync(program);
 
   return program;
 }
