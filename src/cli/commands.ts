@@ -17,6 +17,7 @@ import { displayTitle, formatSessionTime } from '../ir/normalize.js';
 import { extractPlans, selectPlans } from '../ir/plan.js';
 import { planSession, renderPlanMarkdown } from '../render/plan.js';
 import { printActivation } from './activate.js';
+import { registerDiff } from './diff.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -420,6 +421,8 @@ export function createProgram(): Command {
         process.exit(1);
       });
     });
+
+  registerDiff(program);
 
   return program;
 }

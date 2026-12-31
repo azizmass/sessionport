@@ -22,3 +22,8 @@ export { getReader, getImporter, readSessions, sourceNames } from './tools.js';
 export type { LoadedSession } from './tools.js';
 export { callFiles, touchedFiles } from './ir/files.js';
 export type { TouchedFiles } from './ir/files.js';
+export { diffSessions } from './diff/engine.js';
+export { diffBlocks } from './diff/blocks.js';
+export { renderDiffTerminal } from './diff/terminal.js';
+export { renderDiffHtml } from './diff/html.js';
+export type { SessionDiff, DiffBlock, DiffMetric, EntryDiff } from './diff/types.js';

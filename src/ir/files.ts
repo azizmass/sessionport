@@ -9,6 +9,18 @@ export interface TouchedFiles {
   modified: string[];
 }
 
+/** The path in a call shortened by compactSession: `edit <path>`, the bare path, or JSON cut short. */
+function compactedPath(input: unknown, name: string): string | undefined {
+  if (!WRITERS.has(name) && !READERS.has(name)) return undefined;
+  // Claude and OpenCode only accept keyed inputs, so an import wraps the text as { input }.
+  const text = input && typeof input === 'object' ? (input as Record<string, unknown>).input : input;
+  if (typeof text !== 'string' || text.includes('*** Begin Patch')) return undefined;
+  const json = /"(?:file_path|filePath|notebook_path)":("(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*")/.exec(text);
+  if (json) return JSON.parse(json[1]) as string;
+  if (WRITERS.has(name)) return /^edit (.+)$/.exec(text)?.[1];
+  return /^[^\n{]+$/.test(text) ? text : undefined;
+}
+
 /** Files one tool call names: by argument, or inside an apply_patch body. */
 export function callFiles(call: ToolCallPart): TouchedFiles {
   const name = call.name.toLowerCase();
@@ -19,9 +31,11 @@ export function callFiles(call: ToolCallPart): TouchedFiles {
     .filter((v): v is string => typeof v === 'string' && v.includes('*** Begin Patch'))
     .join('\n')
     .replace(/\\n/g, '\n');
-  const modified = new Set([...text.matchAll(PATCH_FILE)].map((m) => m[1].trim()));
+  // compactSession cuts a patch short and ends it with `...`; a path cut that way is not a real one.
+  const patched = [...text.matchAll(PATCH_FILE)].map((m) => m[1].trim()).filter((f) => !f.endsWith('...'));
+  const modified = new Set(patched);
 
-  const path = input.file_path ?? input.filePath ?? input.notebook_path;
+  const path = input.file_path ?? input.filePath ?? input.notebook_path ?? input.path ?? compactedPath(call.input, name);
   if (typeof path === 'string' && WRITERS.has(name)) modified.add(path);
   const read = typeof path === 'string' && READERS.has(name) ? [path] : [];
   return { read, modified: [...modified] };
