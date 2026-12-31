@@ -255,6 +255,28 @@ cannot be replaced, and a plugin that fails to load is reported and skipped.
 is a complete one to start from; the types (`Plugin`, `Reader`, `Importer`,
 `Renderer`, `Analyzer`) are exported from `sessionport`.
 
+### `sessionport graph`
+
+Build a knowledge graph across every session: which files were read or modified,
+which tools, models, agents and packages were used, which errors came up and what
+each session was about. It is built locally, without a model or a network request,
+and saved to `~/.config/sessionport/graph.db` (SQLite).
+
+```bash
+sessionport graph                             # build, save and print a summary
+sessionport graph --source claude             # only sessions from one tool
+sessionport graph --open                      # explore it in the browser
+sessionport graph --format graphml --out sessions.graphml   # or json, html
+sessionport graph --query file:src/auth.ts    # which sessions touched this file?
+sessionport graph --query topic:auth          # also tool:, directory:, package:, error:, agent:, model:
+sessionport graph --clusters                  # which topics occur together?
+```
+
+`--query` and `--clusters` answer from the saved graph; run `sessionport graph`
+to refresh it. `--source` rebuilds it from that tool alone. The HTML view is one
+offline file that draws the most connected nodes and searches all of them.
+Exports contain session titles and file paths, so read them before sharing.
+
 ## Modes
 
 | Mode | Description |

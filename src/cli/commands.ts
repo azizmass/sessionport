@@ -17,6 +17,7 @@ import { planSession, renderPlanMarkdown } from '../render/plan.js';
 import { printActivation } from './activate.js';
 import { registerDiff } from './diff.js';
 import { registerPlugins } from './plugins.js';
+import { registerGraph } from './graph.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -411,6 +412,7 @@ export function createProgram(): Command {
 
   registerDiff(program);
   registerPlugins(program);
+  registerGraph(program);
 
   return program;
 }

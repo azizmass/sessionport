@@ -75,5 +75,13 @@ describe('callFiles', () => {
     const patch = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-x\n+y\n*** Add File: b.ts\n+z\n*** End Patch';
     expect(call('apply_patch', patch).modified).toEqual(['src/a.ts', 'b.ts']);
     expect(call('exec', `tools.apply_patch(${JSON.stringify(patch)})`).modified).toEqual(['src/a.ts', 'b.ts']);
+    const windows = '*** Begin Patch\n*** Update File: C:\\repo\\new\\a.ts\n*** End Patch';
+    expect(call('apply_patch', windows).modified).toEqual(['C:\\repo\\new\\a.ts']);
+    expect(call('exec', `tools.apply_patch(${JSON.stringify(windows)})`).modified).toEqual(['C:\\repo\\new\\a.ts']);
+  });
+
+  it('reads arguments recorded as a JSON string', () => {
+    expect(call('edit', '{"filePath":"/a.ts"}').modified).toEqual(['/a.ts']);
+    expect(call('exec', '{ not json').modified).toEqual([]);
   });
 });

@@ -27,3 +27,7 @@ export function cursorUserDir(): string {
 export function sessionportDir(): string {
   return join(homedir(), '.config', 'sessionport');
 }
+
+export function graphDbPath(): string {
+  return join(sessionportDir(), 'graph.db');
+}
