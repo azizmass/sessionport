@@ -233,3 +233,23 @@ describe('diff command', () => {
     expect(html).toContain('goodbye');
   });
 });
+
+describe('cost comparison', () => {
+  const costRow = (a: SessionIR, b: SessionIR) =>
+    diffSessions(a, b).metrics.find((m) => m.label.startsWith('Estimated cost'));
+  const priced = (id: string): SessionIR => ({
+    id: 's', sourceTool: 'claude', title: 't', createdAt: 1, updatedAt: 1,
+    messages: [{
+      id: 'm', role: 'assistant', timestamp: Date.now(), model: { provider: 'x', id },
+      tokens: { input: 1000 }, parts: [{ kind: 'text', text: 'x' }],
+    }],
+  });
+
+  it('prices known models and leaves unknown ones, or sessions without usage, out', () => {
+    const known = priced('claude-opus-5');
+    expect(costRow(known, priced('no-such-model'))).toMatchObject({ a: expect.any(Number), b: undefined });
+    expect(costRow(known, known)!.a).toBeGreaterThan(0);
+    const none = { ...known, messages: [] };
+    expect(costRow(none, none)).toBeUndefined();
+  });
+});
