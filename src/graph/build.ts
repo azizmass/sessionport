@@ -1,5 +1,6 @@
 import { posix, win32 } from 'path';
-import { callFiles, callInput } from '../ir/files.js';
+import { delegatedAgents, sessionModels } from '../ir/facets.js';
+import { callFiles } from '../ir/files.js';
 import { displayTitle } from '../ir/normalize.js';
 import type { LoadedSession } from '../tools.js';
 import { callPackages, errorTypes, topicWords } from './extract.js';
@@ -51,11 +52,8 @@ export function buildGraph(sessions: Iterable<LoadedSession>): Graph {
     link(id, node('agent', tool), 'ran-in');
     if (session.cwd) link(id, node('directory', session.cwd), 'works-in');
 
-    const models = new Map([session.model, ...session.messages.map((m) => m.model)].map((m) => [m?.id, m?.provider]));
-    for (const [model, provider] of models) {
-      // The Codex reader only knows the provider and repeats it as the model.
-      if (model && model !== '<synthetic>' && model !== provider) link(id, node('model', model), 'used-model');
-    }
+    for (const model of sessionModels(session)) link(id, node('model', model), 'used-model');
+    for (const agent of delegatedAgents(session)) link(id, node('agent', agent), 'delegated-to');
 
     const linkFile = (file: string, type: 'read' | 'modified') => {
       const path = /^[a-z]:[\\/]/i.test(session.cwd ?? file) ? win32 : posix;
@@ -75,7 +73,6 @@ export function buildGraph(sessions: Iterable<LoadedSession>): Graph {
 
     const readCalls = new Set<string>();
     for (const part of session.messages.flatMap((m) => m.parts)) {
-      if (part.kind === 'agent' && part.name) link(id, node('agent', part.name), 'delegated-to');
       if (part.kind === 'tool_call') {
         link(id, node('tool', part.name), 'used');
         const files = callFiles(part);
@@ -85,8 +82,6 @@ export function buildGraph(sessions: Iterable<LoadedSession>): Graph {
         const { names, pythonImports } = callPackages(part, files.modified);
         for (const name of names) link(id, node('package', name), 'uses-package');
         for (const name of pythonImports) imports.push([id, detach(name), detach(`${session.cwd}\n${name}`)]);
-        const subagent = callInput(part).subagent_type;
-        if (typeof subagent === 'string' && subagent) link(id, node('agent', subagent), 'delegated-to');
       }
       // A file that was read may mention any error; only output of something that ran counts.
       if (part.kind === 'tool_result' && part.content && !readCalls.has(part.toolCallId)) {

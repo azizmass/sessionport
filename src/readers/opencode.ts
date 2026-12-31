@@ -426,6 +426,7 @@ function buildV2Session(
     createdAt: row.time_created,
     updatedAt: row.time_updated,
     messages,
+    metadata: row.agent ? { agent: row.agent } : undefined,
   };
 }
 
@@ -754,6 +755,7 @@ export class OpenCodeReader implements Reader {
         createdAt: sessionRow.time_created,
         updatedAt: sessionRow.time_updated,
         messages,
+        metadata: sessionRow.agent ? { agent: sessionRow.agent } : undefined,
       };
     } finally {
       db.close();
