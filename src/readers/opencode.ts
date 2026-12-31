@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { existsSync } from 'fs';
 import type {
   SourceTool,
   ModelInfo,
@@ -7,7 +8,7 @@ import type {
   PartIR,
   SessionIR,
 } from '../ir/types.js';
-import type { Reader, SessionSummary } from './types.js';
+import type { Reader, SessionStamp, SessionSummary } from './types.js';
 import { opencodeDbPath } from '../paths.js';
 import {
   cleanTitle,
@@ -552,6 +553,59 @@ export class OpenCodeReader implements Reader {
       return summaries;
     } catch {
       return [];
+    } finally {
+      db.close();
+    }
+  }
+
+  sessionStamps(): SessionStamp[] {
+    if (!existsSync(this.dbPath)) return [];
+    const db = new Database(this.dbPath, { readonly: true });
+    try {
+      // Stamps come from the messages: OpenCode adds them without touching the session's
+      // time_updated. A few of the last rows, as a reply can be updated after the row that follows it.
+      const v2 =
+        hasTable(db, 'session_v2') && hasTable(db, 'session_message')
+          ? (db
+              .prepare(
+                `SELECT s.id, s.title, max(m.seq) AS last, max(m.time_updated) AS updated
+                 FROM session_v2 s LEFT JOIN session_message m ON m.session_id = s.id AND m.seq IN
+                   (SELECT seq FROM session_message WHERE session_id = s.id ORDER BY seq DESC LIMIT 8)
+                 GROUP BY s.id`,
+              )
+              .all() as { id: string; title: string; last: number | null; updated: number }[])
+          : [];
+      const stamps = new Map(
+        v2.map((r) => [r.id, { id: r.id, stamp: `v2:${r.last}:${r.updated}:${r.title}` }]),
+      );
+      if (hasTable(db, 'session_part')) {
+        // Newer versions keep the text here, and can change it without touching the message.
+        const parts = db.prepare(
+          `SELECT count(*) AS n, max(time_updated) AS updated FROM session_part WHERE message_id IN
+             (SELECT id FROM session_message WHERE session_id = ? ORDER BY seq DESC LIMIT 8)`,
+        );
+        for (const s of stamps.values()) {
+          const part = parts.get(s.id) as { n: number; updated: number };
+          s.stamp += `:${part.n}:${part.updated}`;
+        }
+      }
+      const withMessages = new Set(v2.filter((r) => r.last !== null).map((r) => r.id));
+
+      if (hasTable(db, 'session')) {
+        const lastPart = db.prepare(
+          'SELECT count(*) AS n, max(time_updated) AS updated FROM part WHERE session_id = ?',
+        );
+        const rows = db.prepare('SELECT id, title, time_updated FROM session').all();
+        for (const r of rows as OpenCodeSessionRow[]) {
+          if (withMessages.has(r.id)) continue;
+          const part = lastPart.get(r.id) as { n: number; updated: number };
+          stamps.set(r.id, {
+            id: r.id,
+            stamp: `v1:${r.time_updated}:${part.n}:${part.updated}:${r.title}`,
+          });
+        }
+      }
+      return [...stamps.values()];
     } finally {
       db.close();
     }

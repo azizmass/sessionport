@@ -17,8 +17,16 @@ export interface SessionSummary {
   hasPlan?: boolean;
 }
 
+export interface SessionStamp {
+  id: string;
+  /** Changes whenever the session does. Only compared for equality. */
+  stamp: string;
+}
+
 export interface Reader {
   readonly tool: string;
+  /** Every session with its stamp, without reading the sessions. */
+  sessionStamps?(): SessionStamp[];
   listSessions(): SessionSummary[];
   readSession(id: string): SessionIR;
 }

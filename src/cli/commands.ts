@@ -19,6 +19,8 @@ import { registerDiff } from './diff.js';
 import { registerPlugins } from './plugins.js';
 import { registerGraph } from './graph.js';
 import { registerAnalytics } from './analytics.js';
+import { getTags, sessionKey, sessionsWithTag } from '../tags/store.js';
+import { registerTags } from './tags.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -30,11 +32,14 @@ function packageVersion(): string {
   }
 }
 
-function listSessions(source: string): void {
+function listSessions(source: string, tag?: string): void {
   const reader = getReader(source);
-  const sessions = reader.listSessions();
+  const tagged = tag === undefined ? undefined : sessionsWithTag(tag);
+  const sessions = reader
+    .listSessions()
+    .filter((s) => !tagged || tagged.has(sessionKey(source, s.id)));
   if (sessions.length === 0) {
-    console.log(`No sessions found for ${source}.`);
+    console.log(`No sessions found for ${source}${tag === undefined ? '' : ` with tag ${tag}`}.`);
     return;
   }
   console.log(`\n${source.toUpperCase()} sessions:`);
@@ -255,8 +260,14 @@ export function createProgram(): Command {
     .command('list')
     .description('List sessions from a source tool')
     .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
-    .action((source: string) => {
-      listSessions(source);
+    .option('--tag <tag>', 'Only sessions with this tag')
+    .action((source: string, options: { tag?: string }) => {
+      try {
+        listSessions(source, options.tag);
+      } catch (err) {
+        console.error(`Error: ${(err as Error).message}`);
+        process.exit(1);
+      }
     });
 
   program
@@ -315,8 +326,17 @@ export function createProgram(): Command {
         try {
           const session = reader.readSession(id);
           const finalSession = options.mode === 'compacted' ? compactSession(session) : session;
+          let tags: string[] = [];
+          try {
+            tags = getTags(source, id).map((t) => t.tag);
+          } catch (err) {
+            console.error(`Tags not shown: ${(err as Error).message}`);
+          }
           console.log(
-            renderMarkdown(finalSession, { compacted: options.mode === 'compacted' }),
+            renderMarkdown(finalSession, {
+              compacted: options.mode === 'compacted',
+              tags,
+            }),
           );
         } catch (err) {
           console.error(`Error: ${(err as Error).message}`);
@@ -414,7 +434,8 @@ export function createProgram(): Command {
   registerDiff(program);
   registerPlugins(program);
   registerGraph(program);
-
   registerAnalytics(program);
+  registerTags(program);
+
   return program;
 }

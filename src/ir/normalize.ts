@@ -21,6 +21,12 @@ export function isSystemCommand(text: string): boolean {
   return false;
 }
 
+/** What the user typed in a text part, without what the tool added to it. Empty when nothing is left. */
+export function typedText(text: string): string {
+  const typed = text.replace(/<system-reminder>[^]*?(?:<\/system-reminder>|$)/g, '').trim();
+  return isSystemCommand(typed) || typed.startsWith('# AGENTS.md instructions') ? '' : typed;
+}
+
 /** True when a title carries no information about what the session was about. */
 export function isPlaceholderTitle(title: string | undefined): boolean {
   const t = (title ?? '').trim();
