@@ -340,7 +340,8 @@ function v2MessageToIR(
     };
   }
 
-  if (row.type !== 'assistant') return null;
+  // Writing a compaction summary is a model call of its own, so it carries usage.
+  if (row.type !== 'assistant' && row.type !== 'compaction') return null;
 
   const parts = v2ContentToParts(row, data);
   if (parts.length === 0 && !data.tokens) return null;

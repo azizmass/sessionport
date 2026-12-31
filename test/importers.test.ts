@@ -1365,7 +1365,7 @@ describe('tool vocabulary translation', () => {
         {
           role: 'assistant' as const,
           parts: [{ kind: 'text' as const, text: 'Hello' }],
-          tokens: { input: 100, output: 20, reasoning: 5 },
+          tokens: { input: 100, output: 20, reasoning: 5, cacheRead: 7, cacheWrite: 3 },
           finishReason: 'end_turn',
         },
       ],
@@ -1378,13 +1378,13 @@ describe('tool vocabulary translation', () => {
     const finish = parts.find((p) => p.type === 'step-finish');
     expect(finish).toBeDefined();
     expect(finish.reason).toBe('stop');
-    expect(finish.tokens.total).toBe(125);
+    expect(finish.tokens.total).toBe(135);
     expect(finish.tokens.input).toBe(100);
 
     const message = (db.prepare('SELECT data FROM message WHERE session_id = ?').all(result.sessionId) as { data: string }[])
       .map((r) => JSON.parse(r.data))
       .find((m) => m.role === 'assistant');
-    expect(message.tokens.total).toBe(125);
+    expect(message.tokens.total).toBe(135);
     db.close();
   });
 });

@@ -9,6 +9,7 @@ import { estimateCost, sessionUsage } from '../src/analytics/usage.js';
 import { parsePeriod } from '../src/cli/analytics.js';
 import { createProgram } from '../src/cli/commands.js';
 import type { MessageIR, SessionIR } from '../src/ir/types.js';
+import { ClaudeImporter } from '../src/importers/claude.js';
 import { ClaudeReader } from '../src/readers/claude.js';
 import { CodexReader } from '../src/readers/codex.js';
 import { OpenCodeReader } from '../src/readers/opencode.js';
@@ -69,6 +70,7 @@ describe('token usage per reader', () => {
       { ...at, type: 'session_meta', payload: { session_id: 'c1', model_provider: 'openai' } },
       { ...at, type: 'turn_context', payload: { model: 'gpt-5.6-terra' } },
       { ...at, type: 'event_msg', payload: { type: 'token_count', info: null } },
+      count(7, { input_tokens: 7 }),
       { ...at, type: 'response_item', payload: { type: 'function_call', call_id: 'x', name: 'shell', arguments: '{"command":["ls"]}' } },
       count(130, first),
       count(130, first),
@@ -78,7 +80,7 @@ describe('token usage per reader', () => {
     ]);
     const session = new CodexReader(dir).readFromFile(file);
     const usage = sessionUsage(session);
-    expect(usage.tokens).toEqual({ input: 85, output: 25, reasoning: 10, cacheRead: 60, cacheWrite: 0, total: 180 });
+    expect(usage.tokens).toEqual({ input: 92, output: 25, reasoning: 10, cacheRead: 60, cacheWrite: 0, total: 187 });
     expect(Object.keys(usage.byModel)).toEqual(['gpt-5.6-terra']);
     expect(session.model).toEqual({ provider: 'openai', id: 'gpt-5.6-terra' });
     expect(session.messages[0].parts[0]).toMatchObject({ kind: 'tool_call', name: 'shell' });
@@ -96,6 +98,7 @@ describe('token usage per reader', () => {
     };
     message.run('msg_parts', 'ses_v2fixture', 'assistant', 90, 1, 1, JSON.stringify(data));
     message.run('msg_empty', 'ses_v2fixture', 'assistant', 91, 1, 1, JSON.stringify(data));
+    message.run('msg_compact', 'ses_v2fixture', 'compaction', 92, 1, 1, JSON.stringify({ summary: 's', tokens: { input: 9 } }));
     const part = db.prepare('INSERT INTO session_part VALUES (?, ?, ?, ?)');
     part.run('msg_parts', 'ses_v2fixture', 1, JSON.stringify({
       type: 'tool', id: 'call_9', name: 'shell',
@@ -107,6 +110,7 @@ describe('token usage per reader', () => {
     const { messages } = new OpenCodeReader(file).readSession('ses_v2fixture');
     expect(messages.find((m) => m.id === 'msg_parts')!.parts.map((p) => p.kind)).toEqual(['text', 'tool_call', 'tool_result']);
     expect(messages.find((m) => m.id === 'msg_empty')!.tokens).toMatchObject({ output: 7, reasoning: 3, cacheRead: 11 });
+    expect(messages.find((m) => m.id === 'msg_compact')!.tokens).toMatchObject({ input: 9 });
   });
 
   it('finds the model of a legacy OpenCode assistant message', () => {
@@ -125,6 +129,20 @@ describe('token usage per reader', () => {
     const session = new OpenCodeReader(file).readSession('s');
     expect(session.messages[0].model).toMatchObject({ provider: 'opencode-go', id: 'glm-5.2' });
   });
+});
+
+it('keeps reasoning and cache tokens when a session is imported into Claude', () => {
+  const before = process.env.HOME;
+  process.env.HOME = dir;
+  try {
+    const tokens = { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5 };
+    const { session } = load('a', [assistant('1', { tokens })]);
+    const { path } = new ClaudeImporter().importSession(session);
+    const usage = sessionUsage(new ClaudeReader().readFromFile(path!)).tokens;
+    expect(usage).toEqual({ input: 1, output: 5, reasoning: 0, cacheRead: 4, cacheWrite: 5, total: 15 });
+  } finally {
+    process.env.HOME = before;
+  }
 });
 
 describe('estimateCost', () => {
@@ -188,8 +206,9 @@ describe('analyze', () => {
   });
 
   it('counts messages a forked session copied only once', () => {
-    const a = analyze([load('a', [assistant('1')]), load('b', [assistant('1'), assistant('2')])]);
+    const a = analyze([load('fork', [assistant('1'), assistant('2')]), load('original', [assistant('1')])]);
     expect(a.totals).toMatchObject({ sessions: 2, messages: 2, tokens: { total: 2_000_000 } });
+    expect(a.byTool[0].sessions).toBe(2);
   });
 
   it('never presents unpriced usage as free', () => {
@@ -222,9 +241,13 @@ describe('analyze', () => {
       claudeLine('m2', 'b', { type: 'tool_use', id: 't', name: 'Bash', input: {} }, usage),
       claudeLine('m3', 'c', { type: 'text', text: 'done' }, usage),
     ]);
+    writeFileSync(join(dir, 'p', 's1', 'subagents', 'agent-0.jsonl'), 'null\n');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const reader = new ClaudeReader(dir);
     const [summary] = reader.listSessions();
     const a = analyze([{ tool: 'claude', summary, session: reader.readSession('s1') }]);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
     expect(a.totals).toMatchObject({ sessions: 1, messages: 1, tokens: { input: 30 } });
     expect(a.topTools).toEqual([{ name: 'Bash', count: 1 }]);
   });
@@ -234,12 +257,16 @@ it('promptWords drops code, injected context, paths and stopwords', () => {
   const text = 'Please refactor the Café-Parser in src/a.ts <system-reminder>secret</system-reminder> ```\nconst x\n``` don’t!';
   expect([...promptWords(text)]).toEqual(['refactor', 'café-parser']);
   expect(promptWords('/clear now').size).toBe(0);
+  const start = Date.now();
+  promptWords('x ' + '<'.repeat(300_000));
+  promptWords('x ' + '<system-reminder '.repeat(20_000));
+  expect(Date.now() - start).toBeLessThan(2000);
 });
 
 describe('output', () => {
   it('quotes CSV cells and defuses formulas', () => {
     const csv = renderAnalyticsCsv(analyze([
-      load('a', [assistant('1')], '=HYPERLINK("http://x","a,b")'),
+      load('a', [assistant('1')], '\x1b=HYPERLINK("http://x","a,b")'),
       load('b', [assistant('2')], ' @SUM(1)'),
       load('c', [assistant('3')], 'plain\n"title"'),
     ]));

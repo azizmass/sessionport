@@ -72,8 +72,9 @@ export function renderAnalyticsText(a: Analytics): string {
 
 function csvCell(value: string | number): string {
   if (typeof value === 'number') return String(value);
+  const text = value.replace(/(?![\t\r\n])[\p{Cc}\p{Cf}]/gu, '');
   // Spreadsheets run a cell that starts with one of these as a formula, even when it is quoted.
-  const safe = /^\s*[=+\-@＝＋－＠]|^[\t\r\n]/.test(value) ? `'${value}` : value;
+  const safe = /^\s*[=+\-@＝＋－＠]|^[\t\r\n]/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

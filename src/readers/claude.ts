@@ -284,7 +284,14 @@ export function* readClaudeSubagents(sessionPath: string): Generator<SessionIR> 
   for (const entry of readdirSync(dir, { recursive: true, encoding: 'utf-8' })) {
     if (!entry.endsWith('.jsonl')) continue;
     const filePath = join(dir, entry);
-    yield parseClaudeEvents(filePath, readFileSync(filePath, 'utf-8'));
+    let session: SessionIR;
+    try {
+      session = parseClaudeEvents(filePath, readFileSync(filePath, 'utf-8'));
+    } catch (err) {
+      console.warn(`Warning: skipped ${filePath}: ${(err as Error).message}`);
+      continue;
+    }
+    yield session;
   }
 }
 

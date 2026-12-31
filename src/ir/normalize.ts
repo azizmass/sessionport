@@ -1,7 +1,7 @@
 export const UNTITLED = 'Untitled Session';
 
 export function stripXml(text: string): string {
-  return text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return text.replace(/<[^<>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** Placeholder titles some tools auto-generate when the user never named a session. */

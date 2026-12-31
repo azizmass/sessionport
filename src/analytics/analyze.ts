@@ -44,6 +44,8 @@ export interface Analytics {
 }
 
 const TOP = 100;
+/** Longer prompts are pasted logs, and matching unclosed tags in them takes quadratic time. */
+const MAX_PROMPT = 50_000;
 
 const STOPWORDS = new Set(
   `about above after again all also and any are aren't because been before being below between both but can can't
@@ -59,7 +61,7 @@ const STOPWORDS = new Set(
 export function promptWords(text: string): Set<string> {
   if (isSystemCommand(text)) return new Set();
   const prose = stripXml(
-    text.replace(/<(system-reminder|pasted_content)\b[\s\S]*?<\/\1>/g, ' ').replace(/```[\s\S]*?(```|$)/g, ' '),
+    text.slice(0, MAX_PROMPT).replace(/<(system-reminder|pasted_content)\b[\s\S]*?<\/\1>/g, ' ').replace(/```[\s\S]*?(```|$)/g, ' '),
   ).toLowerCase();
   const words = prose
     .split(/\s+/)
@@ -122,14 +124,15 @@ export function analyze(
 
     const visit = (message: MessageIR, isSubagent: boolean): void => {
       if (since !== undefined && !(message.timestamp >= since)) return;
+      active = true;
+      const toolRow = group('tool', tool);
       // A resumed or forked session starts with a copy of the messages before it.
       const key = `${tool}:${message.id}`;
       const owner = owners.get(key);
       if (owner !== undefined && owner !== summary.id) return;
       owners.set(key, summary.id);
-      active = true;
 
-      const targets = [totals, row, group('day', formatSessionTime(message.timestamp).slice(0, 10)), group('tool', tool)];
+      const targets = [totals, row, group('day', formatSessionTime(message.timestamp).split(' ')[0]), toolRow];
       const model = messageModel(message, session);
       const usage = messageUsage(message, model, pricing);
       if (usage.tokens.total > 0) {
