@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { join } from 'path';
-import { readFileSync, existsSync, mkdirSync, rmSync, realpathSync } from 'fs';
+import { basename, join } from 'path';
+import { readFileSync, existsSync, mkdirSync, rmSync, realpathSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { randomUUID } from 'crypto';
 import Database from 'better-sqlite3';
@@ -136,10 +136,10 @@ describe('ID generators', () => {
     expect(slug).toBe('-home-user-my-project');
   });
 
-  it('generates codex session IDs', () => {
+  it('generates codex session IDs as UUIDv7, the only form Codex opens', () => {
     const id = codexSessionId();
-    expect(id).toMatch(/^019/);
-    expect(id.length).toBeGreaterThan(30);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(Math.abs(parseInt(id.replace('-', '').slice(0, 12), 16) - Date.now())).toBeLessThan(5000);
   });
 
   it('generates codex turn IDs', () => {
@@ -502,6 +502,66 @@ describe('CodexImporter', () => {
 
     const header = lines[0];
     expect(header.type).toBe('session_meta');
+  });
+
+  it('writes a rollout the Codex CLI can open, list and send to the model', () => {
+    // Each of these was wrong once, and Codex then refused or hid the thread while
+    // sessionport's own reader still read it back fine.
+    const result = new CodexImporter(tmpDir).importSession(makeMinimalSession());
+    expect(basename(result.path)).toMatch(
+      new RegExp(`^rollout-\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}-${result.sessionId}\\.jsonl$`),
+    );
+    const lines = readFileSync(result.path, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+
+    expect(lines[0].payload.model_provider).toBe('openai');
+    expect(lines.some((l) => l.type === 'turn_context')).toBe(false);
+
+    const items = lines.filter((l) => l.type === 'response_item').map((l) => l.payload);
+    expect(items.some((p) => p.type === 'reasoning')).toBe(false);
+    for (const p of items.filter((p) => p.type === 'message')) {
+      expect(p.content.length).toBeGreaterThan(0);
+      for (const c of p.content) expect(c.type).toBe(p.role === 'assistant' ? 'output_text' : 'input_text');
+    }
+
+    const events = lines.filter((l) => l.type === 'event_msg').map((l) => l.payload);
+    expect(events.filter((p) => p.type === 'user_message').map((p) => p.message)).toContain('Hello');
+    expect(events.filter((p) => p.type === 'agent_message').map((p) => p.message)).toContain('Here is the answer.');
+    expect(events.filter((p) => p.type === 'agent_reasoning').map((p) => p.text)).toEqual(['Let me think about this...']);
+  });
+
+  it("files the thread under the provider in the user's Codex config", () => {
+    const root = join(tmpDir, 'custom-provider');
+    mkdirSync(root, { recursive: true });
+    const provider = (config: string) => {
+      writeFileSync(join(root, 'config.toml'), config);
+      const { path } = new CodexImporter(root).importSession(makeMinimalSession());
+      return JSON.parse(readFileSync(path, 'utf-8').split('\n')[0]).payload.model_provider;
+    };
+    expect(provider('model = "m"\nmodel_provider = "azure"\n[profiles.x]\nmodel_provider = "other"\n')).toBe('azure');
+    expect(provider('model = "m"\n[profiles.x]\nmodel_provider = "other"\n')).toBe('openai');
+  });
+
+  it('keeps long tool output whole and answers a call that never finished', () => {
+    const result = new CodexImporter(tmpDir).importSession(
+      makeMinimalSession({
+        messages: [
+          {
+            role: 'assistant' as const,
+            parts: [
+              { kind: 'tool_call' as const, id: 'a', name: 'Read', input: { file_path: '/x' } },
+              { kind: 'tool_result' as const, toolCallId: 'a', content: 'x'.repeat(20000) },
+              { kind: 'tool_call' as const, id: 'b', name: 'Bash', input: { command: 'sleep 1' } },
+            ],
+          },
+        ],
+      } as Partial<SessionIR>),
+    );
+    const lines = readFileSync(result.path, 'utf-8').trim().split('\n').map((l) => JSON.parse(l).payload);
+    const calls = lines.filter((p) => p.type === 'custom_tool_call');
+    const outputs = lines.filter((p) => p.type === 'custom_tool_call_output');
+    expect(outputs.map((p) => p.call_id)).toEqual(calls.map((p) => p.call_id));
+    expect(outputs[0].output[0].text).toHaveLength(20000);
+    expect(outputs[1].output[0].text).toContain('No tool output captured');
   });
 
   it('creates session index file', () => {

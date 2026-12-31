@@ -1,0 +1,4 @@
+{"timestamp":"2026-07-25T09:13:02.242Z","type":"session_meta","payload":{"session_id":"test-codex-002","cwd":"/home/user/project","model_provider":"openai"}}
+{"timestamp":"2026-07-25T09:13:20.219Z","type":"response_item","payload":{"type":"message","id":"msg-001","role":"user","content":[{"type":"input_text","text":"Wait for the build."}]}}
+{"timestamp":"2026-07-25T09:14:01.000Z","type":"response_item","payload":{"type":"function_call","id":"fc-001","call_id":"call-001","name":"wait","arguments":"{\"seconds\":5}"}}
+{"timestamp":"2026-07-25T09:14:02.000Z","type":"response_item","payload":{"type":"function_call_output","id":"fco-001","call_id":"call-001","output":"done"}}

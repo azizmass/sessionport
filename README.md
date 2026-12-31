@@ -231,6 +231,13 @@ sessionport cleanup opencode --dry-run  # list without deleting
 | OpenCode → Codex | Writes rollout JSONL + index |
 | Codex → Claude Code | Writes JSONL to Claude projects directory |
 
+A session imported into Codex opens with `codex resume <id>` and is listed by
+`codex resume` in its own directory (checked with codex-cli 0.180.0). It is filed
+under the default `model_provider` in `~/.codex/config.toml`, not the source
+session's, because Codex refuses a provider it does not know. Reasoning is kept for
+display only and is not sent to the model. Sessions imported into Codex by
+sessionport 0.3.6 or earlier cannot be opened there; import them again.
+
 ## Supported Sources
 
 - **Claude Code** — reads `~/.claude/projects/*/*.jsonl`

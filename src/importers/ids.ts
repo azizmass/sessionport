@@ -4,8 +4,10 @@ export function claudeSessionId(): string {
   return randomUUID();
 }
 
+/** A UUIDv7, like Codex's own thread ids: it refuses to open an id that does not parse as a UUID. */
 export function codexSessionId(): string {
-  return '019' + Date.now().toString(36).padStart(10, '0') + '-' + randomBytes(6).toString('hex').slice(0, 4) + '-' + randomBytes(4).toString('hex').slice(0, 4) + '-' + randomBytes(4).toString('hex').slice(0, 4) + '-' + randomBytes(12).toString('hex').slice(0, 12);
+  const time = Date.now().toString(16).padStart(12, '0');
+  return `${time.slice(0, 8)}-${time.slice(8)}-7${randomUUID().slice(15)}`;
 }
 
 function randomAlphanum(length: number): string {

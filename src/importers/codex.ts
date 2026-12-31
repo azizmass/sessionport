@@ -3,7 +3,7 @@ import { join } from 'path';
 import { homedir } from 'os';
 import type { SessionIR, MessageIR, PartIR, ToolCallPart, ToolResultPart } from '../ir/types.js';
 import type { Importer, ImportResult } from './types.js';
-import { codexSessionId, codexTurnId, codexCallId, codexToolCallId, claudeUuid } from './ids.js';
+import { codexSessionId, codexCallId, codexToolCallId, claudeUuid } from './ids.js';
 
 interface ToolPair {
   call: ToolCallPart;
@@ -45,6 +45,19 @@ function pairTools(parts: PartIR[], toolResults: Map<string, ToolResultPart>): {
   return { nonTool, pairs };
 }
 
+/**
+ * The provider Codex itself would use. It refuses a thread whose provider is missing or
+ * not in its config, so the source session's own ('anthropic', 'opencode-go') cannot be kept.
+ */
+function defaultProvider(codexRoot: string): string {
+  try {
+    const topLevel = readFileSync(join(codexRoot, 'config.toml'), 'utf-8').split(/^\s*\[/m)[0];
+    return topLevel.match(/^\s*model_provider\s*=\s*["']([^"']+)["']/m)?.[1] ?? 'openai';
+  } catch {
+    return 'openai';
+  }
+}
+
 export class CodexImporter implements Importer {
   readonly target = 'codex';
   private codexRoot: string;
@@ -66,7 +79,8 @@ export class CodexImporter implements Importer {
     }
 
     const sessionId = codexSessionId();
-    const ts = now.toISOString().replace(/[:.]/g, '-');
+    // Codex finds rollouts by parsing this name, so it takes local time to the second and nothing more.
+    const ts = `${y}-${m}-${d}T${now.toTimeString().slice(0, 8).replace(/:/g, '-')}`;
     const fileName = `rollout-${ts}-${sessionId}.jsonl`;
     const filePath = join(sessionsDir, fileName);
     const lines: string[] = [];
@@ -83,66 +97,41 @@ export class CodexImporter implements Importer {
         cli_version: '0.1.0',
         source: 'cli',
         thread_source: 'import',
-        model_provider: session.model?.provider || 'unknown',
+        model_provider: defaultProvider(codexRoot),
       },
     }));
 
     const tsISO = now.toISOString();
     const toolResults = collectToolResults(session);
 
+    const push = (type: string, payload: Record<string, unknown>) =>
+      lines.push(JSON.stringify({ timestamp: tsISO, type, payload }));
+
     for (const msg of session.messages) {
       if (msg.role === 'system') continue;
 
       const { nonTool, pairs } = pairTools(msg.parts, toolResults);
-      const turnId = codexTurnId();
 
-      lines.push(JSON.stringify({
-        timestamp: tsISO,
-        type: 'turn_context',
-        payload: {
-          turn_id: turnId,
-          cwd: session.cwd || process.cwd(),
-          workspace_roots: session.cwd ? [session.cwd] : [],
-          current_date: now.toISOString().slice(0, 10),
-          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-          approval_policy: 'auto',
-          sandbox_policy: { type: 'workspace-write', network_access: false },
-        },
-      }));
-
-      const reasoningParts = nonTool.filter((p) => p.kind === 'reasoning');
-      for (const rp of reasoningParts) {
-        lines.push(JSON.stringify({
-          timestamp: tsISO,
-          type: 'response_item',
-          payload: {
-            type: 'reasoning',
-            id: `reasoning_${claudeUuid().slice(0, 8)}`,
-            content: [{ type: 'reasoning_summary', text: rp.text.slice(0, 500) }],
-          },
-        }));
+      // Codex shows reasoning from the event; as a response item it would be sent to the
+      // API, which only accepts reasoning it encrypted itself.
+      for (const p of nonTool) {
+        if (p.kind === 'reasoning' && p.text.trim()) push('event_msg', { type: 'agent_reasoning', text: p.text });
       }
 
-      const textParts = nonTool.filter((p) => p.kind === 'text');
-      // A Claude user turn that exists only to carry tool results has nothing of its
-      // own to say; writing an empty message for it would put a blank turn in the
-      // transcript for every tool call in the session.
-      const carriesToolResults = msg.parts.some((p) => p.kind === 'tool_result');
-
-      const codexRole = msg.role === 'developer' ? 'developer' : msg.role;
-      if (textParts.length > 0 || (msg.role === 'user' && pairs.length === 0 && !carriesToolResults)) {
-        lines.push(JSON.stringify({
-          timestamp: tsISO,
-          type: 'response_item',
-          payload: {
-            type: 'message',
-            id: `msg_${claudeUuid().slice(0, 12)}`,
-            role: codexRole,
-            content: textParts.map((p) =>
-              p.kind === 'text' ? { type: 'input_text', text: p.text } : { type: 'input_text', text: '' },
-            ),
-          },
-        }));
+      // A turn that only carries tool results has no text; a message for it would be blank.
+      const texts = nonTool.flatMap((p) => (p.kind === 'text' && p.text.trim() ? [p.text] : []));
+      if (texts.length > 0) {
+        const assistant = msg.role === 'assistant';
+        push('response_item', {
+          type: 'message',
+          id: `msg_${claudeUuid()}`,
+          role: msg.role,
+          content: texts.map((text) => ({ type: assistant ? 'output_text' : 'input_text', text })),
+        });
+        // The response item is what the model reads. The event is what the transcript,
+        // and the resume list's preview, are built from.
+        if (assistant) push('event_msg', { type: 'agent_message', message: texts.join('\n\n') });
+        else if (msg.role === 'user') push('event_msg', { type: 'user_message', message: texts.join('\n\n') });
       }
 
       for (const pair of pairs) {
@@ -150,31 +139,22 @@ export class CodexImporter implements Importer {
         // ever pointed back at the call it came from.
         const callId = codexCallId();
 
-        lines.push(JSON.stringify({
-          timestamp: tsISO,
-          type: 'response_item',
-          payload: {
-            type: 'custom_tool_call',
-            id: codexToolCallId(),
-            status: 'completed',
-            call_id: callId,
-            name: pair.call.name || 'exec',
-            input: typeof pair.call.input === 'string' ? pair.call.input : JSON.stringify(pair.call.input),
-          },
-        }));
+        push('response_item', {
+          type: 'custom_tool_call',
+          id: codexToolCallId(),
+          status: 'completed',
+          call_id: callId,
+          name: pair.call.name || 'exec',
+          input: typeof pair.call.input === 'string' ? pair.call.input : JSON.stringify(pair.call.input ?? {}),
+        });
 
-        if (pair.result) {
-          lines.push(JSON.stringify({
-            timestamp: tsISO,
-            type: 'response_item',
-            payload: {
-              type: 'custom_tool_call_output',
-              id: `ctco_${claudeUuid().slice(0, 12)}`,
-              call_id: callId,
-              output: [{ type: 'input_text', text: pair.result.content.slice(0, 5000) }],
-            },
-          }));
-        }
+        // Every call needs an answer, including one the source tool never finished.
+        push('response_item', {
+          type: 'custom_tool_call_output',
+          id: `ctco_${claudeUuid()}`,
+          call_id: callId,
+          output: [{ type: 'input_text', text: pair.result?.content ?? 'No tool output captured (imported session).' }],
+        });
       }
     }
 
