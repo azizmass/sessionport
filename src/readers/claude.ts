@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 import type { SourceTool, ModelInfo, TokenUsage, MessageIR, PartIR, SessionIR } from '../ir/types.js';
-import type { Reader, SessionSummary } from './types.js';
+import type { Reader, SessionStamp, SessionSummary } from './types.js';
 import { claudeProjectsDir } from '../paths.js';
 import {
   cleanTitle as normalize_cleanTitle,
@@ -373,6 +373,33 @@ export class ClaudeReader implements Reader {
 
     results.sort((a, b) => b.updatedAt - a.updatedAt);
     return results;
+  }
+
+  sessionStamps(): SessionStamp[] {
+    if (!existsSync(this.projectsDir)) return [];
+    const stamps = new Map<string, SessionStamp>();
+    for (const project of readdirSync(this.projectsDir)) {
+      const projectDir = join(this.projectsDir, project);
+      let entries: string[];
+      try {
+        entries = readdirSync(projectDir);
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const id = entry.replace(/\.jsonl$/, '');
+        // The same id in two projects: the first one is what readSession returns.
+        if (id === entry || stamps.has(id)) continue;
+        const path = join(projectDir, entry);
+        try {
+          const stat = statSync(path);
+          if (stat.isFile()) stamps.set(id, { id, stamp: `${path}:${stat.mtimeMs}:${stat.size}` });
+        } catch {
+          // gone, or not readable: readSession skips it too
+        }
+      }
+    }
+    return [...stamps.values()];
   }
 
   readSession(id: string): SessionIR {

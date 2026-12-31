@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, existsSync, statSync, openSync, readSync, cl
 import { StringDecoder } from 'string_decoder';
 import { join } from 'path';
 import type { SourceTool, ModelInfo, MessageIR, PartIR, SessionIR, TokenUsage } from '../ir/types.js';
-import type { Reader, SessionSummary } from './types.js';
+import type { Reader, SessionStamp, SessionSummary } from './types.js';
 import { codexDir, codexIndexPath } from '../paths.js';
 import { cleanTitle, displayTitle, UNTITLED } from '../ir/normalize.js';
 
@@ -409,6 +409,21 @@ export class CodexReader implements Reader {
 
     results.sort((a, b) => b.updatedAt - a.updatedAt);
     return results;
+  }
+
+  sessionStamps(): SessionStamp[] {
+    const sessionsDir = join(this.codexRoot, 'sessions');
+    if (!existsSync(sessionsDir)) return [];
+    const files = readdirSync(sessionsDir, { recursive: true }) as string[];
+    const stamps = new Map<string, SessionStamp>();
+    for (const { id, title } of this.listSessions()) {
+      // The index holds a line per rename; the newest comes first.
+      if (stamps.has(id)) continue;
+      const file = files.find((f) => f.includes(id));
+      const stat = file && statSync(join(sessionsDir, file), { throwIfNoEntry: false });
+      if (stat) stamps.set(id, { id, stamp: `${file}:${stat.mtimeMs}:${stat.size}:${title}` });
+    }
+    return [...stamps.values()];
   }
 
   readSession(id: string): SessionIR {

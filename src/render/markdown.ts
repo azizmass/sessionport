@@ -3,6 +3,7 @@ import type { SessionIR, MessageIR, PartIR, ToolCallPart, ToolResultPart } from 
 export interface MarkdownOptions {
   compacted?: boolean;
   includeSystem?: boolean;
+  tags?: string[];
 }
 
 export function renderMarkdown(session: SessionIR, options?: MarkdownOptions): string {
@@ -19,6 +20,7 @@ export function renderMarkdown(session: SessionIR, options?: MarkdownOptions): s
   if (session.cwd) {
     lines.push(`**CWD:** \`${session.cwd}\``);
   }
+  if (options?.tags?.length) lines.push(`**Tags:** ${options.tags.join(', ')}`);
   lines.push(`**Messages:** ${session.messages.length}`);
   if (options?.compacted) {
     lines.push(`**Mode:** compacted`);

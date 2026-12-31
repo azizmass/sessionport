@@ -68,6 +68,8 @@ describe('callFiles', () => {
     expect(call('read', { filePath: '/b.ts' }).read).toEqual(['/b.ts']);
     expect(call('edit_file_v2', { relativeWorkspacePath: '/c.ts' }).modified).toEqual(['/c.ts']);
     expect(call('read_file_v2', { targetFile: '/d.ts' }).read).toEqual(['/d.ts']);
+    expect(call('edit', '{"filePath":"/c.ts"}').modified).toEqual(['/c.ts']);
+    expect(call('exec', '{ not json').modified).toEqual([]);
     expect(call('Bash', { command: 'ls' })).toEqual({ read: [], modified: [] });
   });
 

@@ -123,12 +123,30 @@ export function importedPackages(file: string, code: string): string[] {
   return [...found];
 }
 
+/** Code a tool call writes, per file. A patch counts only its added lines. */
+export function writtenCode(call: ToolCallPart, modified: string[]): { file: string; code: string }[] {
+  const patch = patchText(call);
+  if (patch) {
+    return patch.split(/^\*\*\* (?:Add|Update) File: /m).slice(1).map((section) => {
+      const lines = section.split('\n');
+      const added = lines.filter((l) => l.startsWith('+')).map((l) => l.slice(1));
+      return { file: lines[0].trim(), code: added.join('\n') };
+    });
+  }
+  if (!modified.length) return [];
+  const input = callInput(call);
+  const edits = Array.isArray(input.edits) ? input.edits : [];
+  const code = [input, ...edits]
+    .flatMap((e) => [e?.content, e?.new_string, e?.newString, e?.new_source])
+    .filter((v) => typeof v === 'string')
+    .join('\n');
+  return [{ file: modified[0], code }];
+}
+
 /** Packages one tool call installs, or imports in the code it writes. */
 export function callPackages(call: ToolCallPart, modified: string[]): { names: string[]; pythonImports: string[] } {
   const names: string[] = [];
   const pythonImports: string[] = [];
-  const addImports = (file: string, code: string) =>
-    (file.endsWith('.py') ? pythonImports : names).push(...importedPackages(file, code));
   const input = callInput(call);
 
   // Codex runs shell commands from a bare script, or an argv array: ["bash", "-lc", "npm i x"].
@@ -137,20 +155,8 @@ export function callPackages(call: ToolCallPart, modified: string[]): { names: s
     if (typeof command === 'string') names.push(...installedPackages(command));
   }
 
-  const patch = patchText(call);
-  if (patch) {
-    for (const section of patch.split(/^\*\*\* (?:Add|Update) File: /m).slice(1)) {
-      const lines = section.split('\n');
-      const added = lines.filter((l) => l.startsWith('+')).map((l) => l.slice(1));
-      addImports(lines[0].trim(), added.join('\n'));
-    }
-  } else if (modified.length) {
-    const edits = Array.isArray(input.edits) ? input.edits : [];
-    const code = [input, ...edits]
-      .flatMap((e) => [e?.content, e?.new_string, e?.newString, e?.new_source])
-      .filter((v) => typeof v === 'string')
-      .join('\n');
-    addImports(modified[0], code);
+  for (const { file, code } of writtenCode(call, modified)) {
+    (file.endsWith('.py') ? pythonImports : names).push(...importedPackages(file, code));
   }
   return { names: [...new Set(names)], pythonImports: [...new Set(pythonImports)] };
 }

@@ -300,6 +300,55 @@ listed. Add or replace prices, in USD per million tokens, in
 
 A session imported from another tool counts in both tools.
 
+### `sessionport tag`, `tags` and `search`
+
+```bash
+sessionport tag <id> billing api              # add tags
+sessionport tag <id> api --remove             # remove a tag
+sessionport tag <id>                          # show the tags of a session
+sessionport tag --auto                        # tag every session from its content
+sessionport tag --auto claude                 # only one tool
+sessionport tag --auto <id>                   # only one session
+sessionport tags                              # each tag with its number of sessions
+sessionport list claude --tag billing         # filter by tag
+
+sessionport search "sessions where I debugged database connection issues"
+sessionport search '"rate limit" retry' --source codex --tag typescript --limit 5
+```
+
+`inspect` shows the tags of the session. If an id exists in more than one tool,
+add `--source <tool>`. Tags of a session you deleted later still count in `tags`.
+
+**Automatic tags** come from fixed rules, on your machine: languages from the
+files a session changed (or read several of), frameworks from the commands it
+ran, the imports it wrote and the packages it added, and the kind of task (debugging, refactoring,
+feature, testing, docs, review) from your own messages. The rules prefer missing
+a tag over giving a wrong one. A session is read again only after it changed.
+Running this again never deletes a tag you added or brings back one you removed.
+
+**Search** covers message text, tool calls and file names, but not tool output.
+It is a word search, not an embedding search: it ranks with BM25, matches word
+stems (`debugged` finds `debugging`) and knows a small list of developer
+synonyms, so "database connection issues" finds "fixed the postgres
+ECONNREFUSED". It does not understand a paraphrase that shares no such word.
+The first search builds an index and can take a while. Later ones only read
+sessions that changed.
+
+**`--llm`** is optional, for `tag --auto` and `search`. It needs
+`ANTHROPIC_API_KEY`, uses `claude-haiku-5-5` unless you give `--model` or set
+`SESSIONPORT_MODEL`, and sends text to the Anthropic API:
+
+| Command | What is sent |
+|---|---|
+| `tag --auto --llm` | per session: the title, the start of your messages (up to 4000 characters) and the names of changed files |
+| `search --llm` | your query, then the titles and snippets of up to 20 matching sessions |
+
+Secrets in that text are not filtered out. Without `--llm`, nothing leaves your machine.
+
+Tags are in `~/.config/sessionport/tags.db`. The search index, `search.db` in the
+same folder, holds a copy of your session text, readable only by your user. You
+can delete it at any time; the next search builds it again.
+
 ## Modes
 
 | Mode | Description |
