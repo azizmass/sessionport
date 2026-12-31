@@ -7,7 +7,8 @@ import { printActivation } from './activate.js';
 import { extractPlans, selectPlans } from '../ir/plan.js';
 import { planSession, renderPlanMarkdown } from '../render/plan.js';
 import { fileId, getImporter, getReader, getRenderer, importerNames, rendererNames, sourceNames } from '../tools.js';
-import { writeOutput } from './commands.js';
+import { writeOutput } from '../render/output.js';
+import { rememberImport, type ImportSource } from './run.js';
 
 const TOOL_LABELS: Record<string, string> = {
   claude: 'Claude Code',
@@ -81,6 +82,7 @@ export async function runWizard(): Promise<void> {
 
   console.log(`Reading session...`);
   const sourceSession = reader.readSession(sessionChoice);
+  const source: ImportSource = { tool: sourceVal, id: sessionChoice, session: sourceSession };
   const plans = extractPlans(sourceSession);
 
   let what: 'session' | 'plan' = want ?? 'session';
@@ -105,7 +107,7 @@ export async function runWizard(): Promise<void> {
       console.log('That session turned out not to carry a readable plan.');
       return;
     }
-    await doPlan(sourceSession, plans);
+    await doPlan(source, plans);
     return;
   }
 
@@ -136,16 +138,17 @@ export async function runWizard(): Promise<void> {
   const finalSession = mode === 'compacted' ? compactSession(sourceSession) : sourceSession;
 
   if (target.startsWith('import:')) {
-    await doImport(finalSession, target.slice('import:'.length));
+    await doImport(finalSession, target.slice('import:'.length), source, mode);
   } else {
     await doExport(finalSession, target, mode);
   }
 }
 
 async function doPlan(
-  session: import('../ir/types.js').SessionIR,
+  source: ImportSource,
   found: import('../ir/plan.js').PlanIR[],
 ): Promise<void> {
+  const { session } = source;
   const all =
     found.length > 1 &&
     (await confirm({
@@ -179,10 +182,15 @@ async function doPlan(
     return;
   }
 
-  await doImport(planIR, target);
+  await doImport(planIR, target, source, 'plan');
 }
 
-async function doImport(session: import('../ir/types.js').SessionIR, target: string): Promise<void> {
+async function doImport(
+  session: import('../ir/types.js').SessionIR,
+  target: string,
+  source: ImportSource,
+  mode: string,
+): Promise<void> {
   try {
     const result = getImporter(target).importSession(session);
     console.log(`\n✅ Session imported into ${toolLabel(target)}!`);
@@ -190,6 +198,7 @@ async function doImport(session: import('../ir/types.js').SessionIR, target: str
     console.log(`   Messages: ${result.messageCount}`);
     if (result.path && target !== 'opencode' && target !== 'codex') console.log(`   File: ${result.path}`);
     printActivation(target, result);
+    rememberImport(source, mode, result);
     if (target === 'opencode') console.log(`   (DB backup saved at: opencode.db.sessionport-backup)`);
   } catch (err) {
     console.error(`\n❌ Import failed: ${(err as Error).message}`);
