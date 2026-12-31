@@ -349,6 +349,59 @@ Tags are in `~/.config/sessionport/tags.db`. The search index, `search.db` in th
 same folder, holds a copy of your session text, readable only by your user. You
 can delete it at any time; the next search builds it again.
 
+### `sessionport sync push|pull|status`
+
+Back up sessions, or move them between machines. Sessions are stored as the raw
+files (or database rows) of their own tool, so nothing is lost on the way back.
+
+```bash
+export SESSIONPORT_ENDPOINT=s3://my-bucket/sessions
+export SESSIONPORT_PASSPHRASE='a long passphrase'
+
+sessionport sync push --encrypt    # upload new and changed sessions
+sessionport sync status            # what differs, changes nothing
+sessionport sync pull              # download and restore new and changed sessions
+```
+
+| Option | Description |
+|---|---|
+| `-e, --endpoint <url>` | Where to store sessions (default: `SESSIONPORT_ENDPOINT`) |
+| `-s, --source <tool>` | Only `claude`, `opencode` or `codex` |
+| `--encrypt` | Require encryption; needs `SESSIONPORT_PASSPHRASE` |
+| `--s3-endpoint <url>` | S3-compatible server: MinIO, Cloudflare R2, … |
+| `--force` | Settle conflicts (`push`: keep the local version, `pull`: take the remote one) |
+
+| Endpoint | Credentials, from the environment only |
+|---|---|
+| `s3://bucket/prefix` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, optional `AWS_SESSION_TOKEN` |
+| `gs://bucket/prefix` | `GCS_ACCESS_KEY_ID`, `GCS_SECRET_ACCESS_KEY` ([HMAC keys](https://cloud.google.com/storage/docs/authentication/hmackeys)) |
+| `https://host/path` | `SESSIONPORT_TOKEN`, sent as a bearer token |
+| `file:///mnt/nas/sessions` | — (the folder must exist) |
+
+Your own `https://` server needs three requests: `GET <endpoint>/<key>` (404 when
+missing), `PUT <endpoint>/<key>`, and `GET <endpoint>/?prefix=manifests/` returning
+a JSON array of keys. Plain `http://` is refused unless it is localhost or the
+sessions are encrypted (the bearer token itself is then still readable).
+
+- **Conflicts.** `pull` never overwrites a session that changed here since the last
+  sync: it skips it, lists it and exits with 1. `pull --force` first copies the
+  local version to `~/.config/sessionport/sync/backups/`. When the same session was
+  continued on two machines, `push` stores both versions.
+- **Deleting.** Nothing is ever deleted from the endpoint: a session deleted here
+  comes back with the next `pull`, and old versions keep using space.
+- **Encryption** is AES-256-GCM with a key from your passphrase (scrypt), and is on
+  whenever `SESSIONPORT_PASSPHRASE` is set. The server still sees how many sessions
+  there are, their sizes and when they change. A lost passphrase cannot be recovered.
+  An endpoint is either encrypted or not; use a new prefix to switch.
+- **Another home directory.** Claude project folders and OpenCode directories under
+  your home are renamed to match the home of the machine you pull on. Paths inside
+  the conversation stay as they were. Projects outside your home need the same path.
+- **Old Claude sessions.** Claude Code deletes transcripts older than
+  `cleanupPeriodDays` (30 by default) when it starts, restored ones included. Raise
+  it in `~/.claude/settings.json` before pulling an old backup.
+- **Not synced:** Cursor and plugin sources, settings and memories, OpenCode tool approvals, shares and queued
+  prompts. OpenCode must have been started once before `pull` can restore into it.
+
 ## Modes
 
 | Mode | Description |

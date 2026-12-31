@@ -133,5 +133,6 @@ export function opencodeSlug(): string {
 }
 
 export function claudeProjectSlug(cwd: string): string {
-  return cwd.replace(/\//g, '-');
+  // Claude replaces every other character too, not only slashes: `/a/b.c d` → `-a-b-c-d`.
+  return cwd.replace(/[^a-zA-Z0-9]/g, '-');
 }

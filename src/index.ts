@@ -49,3 +49,5 @@ export type { AutoOrigin, SessionTag, TagCount } from './tags/store.js';
 export { autoTags } from './tags/auto.js';
 export { listStamps, searchSessions, updateIndex } from './search.js';
 export type { IndexOptions, IndexResult, SearchFilters, SearchHit } from './search.js';
+export { push as syncPush, pull as syncPull, status as syncStatus } from './sync/index.js';
+export type { SyncOptions, SyncFailure, PushResult, PullResult, StatusResult } from './sync/index.js';
