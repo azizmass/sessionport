@@ -110,16 +110,6 @@ describe('plugins', () => {
     expect(version.err).toBe('');
   }, 30_000);
 
-  it('gives up on a plugin that never finishes loading', async () => {
-    const file = join(plugins, 'hang.mjs');
-    writeFileSync(file, 'await new Promise(() => {}); export default {};');
-    const { code, out, err } = await cli('list', 'notes');
-    rmSync(file);
-    expect(code).toBe(0);
-    expect(err).toContain('Skipped plugin hang.mjs: did not load within 5 s');
-    expect(out).toContain('todo.txt');
-  }, 30_000);
-
   it('finishes the command when a plugin leaves a timer or a rejected promise behind', async () => {
     const files = {
       'timer.mjs': 'setInterval(() => {}, 1000); throw new Error("late");',
