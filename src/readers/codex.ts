@@ -134,6 +134,11 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
 
   const messages: MessageIR[] = [];
   const pendingReasoning: PartIR[] = [];
+  const addToAssistant = (parts: PartIR[], timestamp: number) => {
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg?.role === 'assistant') lastMsg.parts.push(...parts);
+    else messages.push({ id: `msg_assistant_${timestamp}`, role: 'assistant', timestamp, parts });
+  };
   let currentCallId = '';
   let currentCallName = '';
 
@@ -181,8 +186,13 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
       }
 
       if (p.type === 'message' && p.role) {
-        const parts: PartIR[] = [...pendingReasoning];
-        pendingReasoning.length = 0;
+        // Reasoning is the assistant's: a user message closes the turn it belongs to, or
+        // leaves it waiting for the first assistant turn.
+        const assistant = p.role === 'assistant';
+        if (!assistant && messages[messages.length - 1]?.role === 'assistant') {
+          messages[messages.length - 1].parts.push(...pendingReasoning.splice(0));
+        }
+        const parts: PartIR[] = assistant ? pendingReasoning.splice(0) : [];
 
         if (p.content) {
           for (const c of p.content) {
@@ -215,17 +225,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
         };
 
         const timestamp = e.timestamp ? new Date(e.timestamp).getTime() : Date.now();
-        const lastMsg = messages[messages.length - 1];
-        if (lastMsg && lastMsg.role === 'assistant') {
-          lastMsg.parts.push(toolPart);
-        } else {
-          messages.push({
-            id: `msg_assistant_${timestamp}`,
-            role: 'assistant',
-            timestamp,
-            parts: [toolPart],
-          });
-        }
+        addToAssistant([...pendingReasoning.splice(0), toolPart], timestamp);
       }
 
       if (p.type === 'custom_tool_call_output' || p.type === 'function_call_output') {
@@ -246,6 +246,10 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
         });
       }
     }
+  }
+
+  if (pendingReasoning.length > 0) {
+    addToAssistant(pendingReasoning.splice(0), messages[messages.length - 1]?.timestamp ?? Date.now());
   }
 
   warnSkippedLines(filePath, skipped, firstSkippedLine);
