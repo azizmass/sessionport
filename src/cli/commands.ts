@@ -6,9 +6,9 @@ import { fileURLToPath } from 'url';
 import { ClaudeReader } from '../readers/claude.js';
 import { CodexReader } from '../readers/codex.js';
 import { fileId, getImporter, getReader, getRenderer, importerNames, rendererNames, sourceNames } from '../tools.js';
-import type { Renderer } from '../plugins/types.js';
 import { compactSession } from '../render/compact.js';
 import { renderMarkdown } from '../render/markdown.js';
+import { writeOutput } from '../render/output.js';
 import type { SessionIR } from '../ir/types.js';
 import type { ImportResult } from '../importers/types.js';
 import { displayTitle, formatSessionTime } from '../ir/normalize.js';
@@ -22,6 +22,7 @@ import { registerAnalytics } from './analytics.js';
 import { getTags, sessionKey, sessionsWithTag } from '../tags/store.js';
 import { registerTags } from './tags.js';
 import { registerSync } from './sync.js';
+import { registerRun, rememberImport } from './run.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -54,27 +55,6 @@ function listSessions(source: string, tag?: string): void {
     );
   }
   console.log();
-}
-
-/** Render a session into `outputDir` and return the path written. */
-export function writeOutput(
-  session: SessionIR,
-  renderer: Renderer,
-  baseName: string,
-  outputDir: string,
-  compacted = false,
-): string {
-  const { target, extension } = renderer;
-  const content: unknown = renderer.render(session, { compacted });
-  if (typeof content !== 'string') throw new Error(`Renderer "${target}" did not return text`);
-
-  const resolvedDir = resolve(outputDir);
-  mkdirSync(resolvedDir, { recursive: true });
-  const safeName = baseName.replace(/[^a-z0-9_-]/g, '_');
-  const suffix = target === 'json' || target === 'markdown' ? '' : `_to_${target}`;
-  const outPath = join(resolvedDir, `${safeName}${suffix}.${extension}`);
-  writeFileSync(outPath, content, 'utf-8');
-  return outPath;
 }
 
 function exportSession(
@@ -185,6 +165,7 @@ function importSession(
     console.log(`✅ Imported "${session.title}" → ${targetTool}`);
     console.log(`   Messages: ${result.messageCount}`);
     printActivation(targetTool, result);
+    rememberImport({ tool: source, id, session }, mode, result);
   } catch (err) {
     console.error(`❌ Import failed: ${(err as Error).message}`);
     process.exit(1);
@@ -242,6 +223,7 @@ function exportPlan(
     process.exit(1);
   }
 
+  rememberImport({ tool: source, id, session }, 'plan', result);
   if (quiet) return;
   const revisions = plans.length > 1 ? ` (${plans.length} revisions)` : '';
   console.log(`✅ Exported plan "${planIR.title}"${revisions} → ${target}`);
@@ -438,6 +420,7 @@ export function createProgram(): Command {
   registerAnalytics(program);
   registerTags(program);
   registerSync(program);
+  registerRun(program);
 
   return program;
 }

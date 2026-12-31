@@ -51,3 +51,7 @@ export { listStamps, searchSessions, updateIndex } from './search.js';
 export type { IndexOptions, IndexResult, SearchFilters, SearchHit } from './search.js';
 export { push as syncPush, pull as syncPull, status as syncStatus } from './sync/index.js';
 export type { SyncOptions, SyncFailure, PushResult, PullResult, StatusResult } from './sync/index.js';
+export { ConfigError, parseConfig } from './pipeline/config.js';
+export type { PipelineConfig } from './pipeline/config.js';
+export { runPipeline } from './pipeline/run.js';
+export type { RunOptions, StepResult } from './pipeline/run.js';

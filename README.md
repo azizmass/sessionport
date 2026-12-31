@@ -402,6 +402,69 @@ sessions are encrypted (the bearer token itself is then still readable).
 - **Not synced:** Cursor and plugin sources, settings and memories, OpenCode tool approvals, shares and queued
   prompts. OpenCode must have been started once before `pull` can restore into it.
 
+### `sessionport run` and `sessionport validate`
+
+Describe exports, imports and sync once in a `sessionport.yaml`, keep it in
+version control, and run it by hand, from cron or in CI. Nothing asks a question.
+
+```yaml
+# sessionport.yaml
+sources:
+  - tool: claude
+    export:
+      - to: markdown          # any export target, plugins included
+        dir: ./docs           # relative to this file
+      - to: json
+        dir: ./data
+        since: 30d            # optional: only sessions updated since then, or a date: 2026-01-31
+  - tool: opencode
+    import:                   # into opencode, from claude
+      - from: claude
+        mode: compacted       # optional, on exports too: as-is (default) or compacted
+
+sync:
+  push:
+    endpoint: s3://my-bucket/sessions
+    encrypt: true             # optional: refuse to upload unencrypted
+  schedule: daily             # hourly, daily or weekly, used by --watch
+```
+
+```bash
+sessionport validate                 # every problem with its line, exit code 1 if there is one
+sessionport run --dry-run            # how many sessions each step would write
+sessionport run                      # ./sessionport.yaml, or --config <file>
+sessionport run --watch              # stay open: run again when the file changes, and on `schedule`
+```
+
+Steps run in the order of the file, the sync last. A step that fails does not stop
+the others, but the exit code is then 1. Keys and passphrases stay out of the file:
+they come from the same environment variables as `sessionport sync`. Read a config
+you got from someone else before running it, since it says where your sessions go.
+
+**Running it again is safe.** What was done is remembered in
+`~/.config/sessionport/run.db`:
+
+- An export is rewritten only when its session changed or the file is gone.
+- A session is imported once per target tool and mode. If it goes on afterwards, the
+  copy is left as it is (you may have continued it) and the run names the session with
+  the command that imports it again. sessionport never deletes or replaces a copy.
+- Sessions that sessionport imported are not imported any further, so `claude → opencode`
+  and `opencode → claude` can stand in the same file.
+- This covers `sessionport import`, `plan` and the interactive mode as well, but not imports
+  made with older versions or on another machine. Use `--dry-run` before the first run.
+- Ctrl+C stops after the current session. A process that is killed outright can, rarely, leave one
+  copy that was not recorded, and the next run then imports that session once more.
+
+**`schedule` installs nothing.** It applies while `run --watch` is open, which runs
+the whole file at once and then every hour, day or week. A plain `run` ignores it
+and does everything now, so for a schedule without an open terminal use cron:
+
+```cron
+0 9 * * * sessionport run --config "$HOME/work/sessionport.yaml"
+```
+
+An invalid edit while watching is reported, and the previous config stays in use.
+
 ## Modes
 
 | Mode | Description |

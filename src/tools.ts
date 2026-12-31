@@ -32,10 +32,11 @@ const builtInSources = new Set(readers.keys());
 
 /**
  * The part of an output file name that identifies the session. Built-in ids are
- * told apart by their start; a plugin's can be anything, so they carry a hash.
+ * told apart by their start, except those created within milliseconds of each
+ * other: `full` keeps all of it. A plugin's can be anything, so they carry a hash.
  */
-export function fileId(session: SessionIR): string {
-  if (builtInSources.has(session.sourceTool)) return session.id.slice(0, 12);
+export function fileId(session: SessionIR, full = false): string {
+  if (builtInSources.has(session.sourceTool)) return full ? session.id : session.id.slice(0, 12);
   return `${session.id.slice(0, 40)}_${createHash('sha256').update(session.id).digest('hex').slice(0, 8)}`;
 }
 
