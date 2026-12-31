@@ -5,12 +5,10 @@ import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { ClaudeReader } from '../readers/claude.js';
 import { CodexReader } from '../readers/codex.js';
-import { getImporter, getReader } from '../tools.js';
+import { fileId, getImporter, getReader, getRenderer, importerNames, rendererNames, sourceNames } from '../tools.js';
+import type { Renderer } from '../plugins/types.js';
 import { compactSession } from '../render/compact.js';
-import { renderJson } from '../render/json.js';
 import { renderMarkdown } from '../render/markdown.js';
-import { renderSeed } from '../render/seeds.js';
-import type { SeedTarget } from '../render/seeds.js';
 import type { SessionIR } from '../ir/types.js';
 import type { ImportResult } from '../importers/types.js';
 import { displayTitle, formatSessionTime } from '../ir/normalize.js';
@@ -18,6 +16,7 @@ import { extractPlans, selectPlans } from '../ir/plan.js';
 import { planSession, renderPlanMarkdown } from '../render/plan.js';
 import { printActivation } from './activate.js';
 import { registerDiff } from './diff.js';
+import { registerPlugins } from './plugins.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -49,42 +48,25 @@ function listSessions(source: string): void {
   console.log();
 }
 
-function writeOutput(
-  finalSession: SessionIR,
-  target: string,
+/** Render a session into `outputDir` and return the path written. */
+export function writeOutput(
+  session: SessionIR,
+  renderer: Renderer,
   baseName: string,
   outputDir: string,
-  quiet: boolean,
-): void {
+  compacted = false,
+): string {
+  const { target, extension } = renderer;
+  const content: unknown = renderer.render(session, { compacted });
+  if (typeof content !== 'string') throw new Error(`Renderer "${target}" did not return text`);
+
   const resolvedDir = resolve(outputDir);
-  if (!existsSync(resolvedDir)) {
-    mkdirSync(resolvedDir, { recursive: true });
-  }
-
-  const seedTargets: Set<string> = new Set(['opencode', 'claude', 'codex', 'generic']);
-
+  mkdirSync(resolvedDir, { recursive: true });
   const safeName = baseName.replace(/[^a-z0-9_-]/g, '_');
-
-  if (target === 'json') {
-    const outPath = join(resolvedDir, `${safeName}.session.json`);
-    writeFileSync(outPath, renderJson(finalSession), 'utf-8');
-    if (!quiet) console.log(`Written: ${outPath}`);
-  } else if (target === 'markdown') {
-    const outPath = join(resolvedDir, `${safeName}.md`);
-    writeFileSync(
-      outPath,
-      renderMarkdown(finalSession, { compacted: false }),
-      'utf-8',
-    );
-    if (!quiet) console.log(`Written: ${outPath}`);
-  } else if (seedTargets.has(target)) {
-    const outPath = join(resolvedDir, `${safeName}_to_${target}.seed.md`);
-    writeFileSync(outPath, renderSeed(finalSession, target as SeedTarget), 'utf-8');
-    if (!quiet) console.log(`Written: ${outPath}`);
-  } else {
-    console.error(`Unknown target: ${target}. Use: json, markdown, opencode, claude, codex, generic`);
-    process.exit(1);
-  }
+  const suffix = target === 'json' || target === 'markdown' ? '' : `_to_${target}`;
+  const outPath = join(resolvedDir, `${safeName}${suffix}.${extension}`);
+  writeFileSync(outPath, content, 'utf-8');
+  return outPath;
 }
 
 function exportSession(
@@ -96,6 +78,7 @@ function exportSession(
   quiet: boolean,
 ): void {
   const reader = getReader(source);
+  const renderer = getRenderer(target);
   let session: SessionIR;
   try {
     session = reader.readSession(id);
@@ -105,8 +88,9 @@ function exportSession(
   }
 
   const finalSession = mode === 'compacted' ? compactSession(session) : session;
-  const baseName = `${session.sourceTool}_${session.id.slice(0, 12)}_${mode}`;
-  writeOutput(finalSession, target, baseName, outputDir, quiet);
+  const baseName = `${session.sourceTool}_${fileId(session)}_${mode}`;
+  const outPath = writeOutput(finalSession, renderer, baseName, outputDir);
+  if (!quiet) console.log(`Written: ${outPath}`);
 }
 
 function convertFile(
@@ -117,6 +101,7 @@ function convertFile(
   outputDir: string,
   quiet: boolean,
 ): void {
+  const renderer = getRenderer(to);
   const resolvedFile = resolve(filePath);
   if (!existsSync(resolvedFile)) {
     console.error(`File not found: ${resolvedFile}`);
@@ -138,7 +123,8 @@ function convertFile(
 
   const finalSession = mode === 'compacted' ? compactSession(session) : session;
   const baseName = `convert_${from}_${mode}`;
-  writeOutput(finalSession, to, baseName, outputDir, quiet);
+  const outPath = writeOutput(finalSession, renderer, baseName, outputDir);
+  if (!quiet) console.log(`Written: ${outPath}`);
 }
 
 function exportAll(
@@ -149,6 +135,7 @@ function exportAll(
   quiet: boolean,
 ): void {
   const reader = getReader(source);
+  const renderer = getRenderer(target);
   const sessions = reader.listSessions();
   if (sessions.length === 0) {
     console.log(`No sessions found for ${source}.`);
@@ -158,8 +145,8 @@ function exportAll(
     try {
       const session = reader.readSession(s.id);
       const finalSession = mode === 'compacted' ? compactSession(session) : session;
-      const baseName = `${session.sourceTool}_${s.id.slice(0, 12)}_${mode}`;
-      writeOutput(finalSession, target, baseName, outputDir, true);
+      const baseName = `${session.sourceTool}_${fileId(session)}_${mode}`;
+      writeOutput(finalSession, renderer, baseName, outputDir);
     } catch (err) {
       console.error(`Failed to export ${s.id}: ${(err as Error).message}`);
     }
@@ -227,7 +214,7 @@ function exportPlan(
   if (target === 'markdown') {
     const resolvedDir = resolve(outputDir);
     if (!existsSync(resolvedDir)) mkdirSync(resolvedDir, { recursive: true });
-    const safeName = `${session.sourceTool}_${session.id.slice(0, 12)}_plan`.replace(/[^a-z0-9_-]/gi, '_');
+    const safeName = `${session.sourceTool}_${fileId(session)}_plan`.replace(/[^a-z0-9_-]/gi, '_');
     const outPath = join(resolvedDir, `${safeName}.md`);
     writeFileSync(outPath, renderPlanMarkdown(session, plans), 'utf-8');
     if (!quiet) console.log(`Written: ${outPath}`);
@@ -265,7 +252,7 @@ export function createProgram(): Command {
   program
     .command('list')
     .description('List sessions from a source tool')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .action((source: string) => {
       listSessions(source);
     });
@@ -273,9 +260,9 @@ export function createProgram(): Command {
   program
     .command('export')
     .description('Export a session')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .argument('<id>', 'Session ID')
-    .option('-t, --to <target>', 'Target format: json, markdown, opencode, claude, codex, generic', 'markdown')
+    .option('-t, --to <target>', `Target format: ${rendererNames().join(', ')}`, 'markdown')
     .option('-m, --mode <mode>', 'Export mode: as-is, compacted', 'as-is')
     .option('-o, --out <dir>', 'Output directory', './export')
     .option('-q, --quiet', 'Suppress progress output')
@@ -288,7 +275,7 @@ export function createProgram(): Command {
   program
     .command('export-all')
     .description('Export all sessions from a source tool')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .option('-t, --to <target>', 'Target format', 'markdown')
     .option('-m, --mode <mode>', 'Export mode: as-is, compacted', 'as-is')
     .option('-o, --out <dir>', 'Output directory', './export')
@@ -317,7 +304,7 @@ export function createProgram(): Command {
   program
     .command('inspect')
     .description('Preview a session as markdown in the terminal')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .argument('<id>', 'Session ID')
     .option('-m, --mode <mode>', 'View mode: as-is, compacted', 'compacted')
     .action(
@@ -339,9 +326,9 @@ export function createProgram(): Command {
   program
     .command('import')
     .description('Import a session from one tool into another')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .argument('<id>', 'Session ID')
-    .argument('<target>', 'Target tool: claude, opencode, codex')
+    .argument('<target>', `Target tool: ${importerNames().join(', ')}`)
     .option('-m, --mode <mode>', 'Import mode: as-is, compacted', 'as-is')
     .action(
       (source: string, id: string, target: string, options: { mode: string }) => {
@@ -352,7 +339,7 @@ export function createProgram(): Command {
   program
     .command('plan')
     .description('Export the plan from a session (plan mode) into another tool')
-    .argument('<source>', 'Source tool: claude, opencode, codex')
+    .argument('<source>', `Source tool: ${sourceNames().join(', ')}`)
     .argument('<id>', 'Session ID')
     .option('-t, --to <target>', 'Target: opencode, claude, codex, markdown, stdout', 'opencode')
     .option('-a, --all', 'Include every plan revision, not just the final one')
@@ -379,7 +366,7 @@ export function createProgram(): Command {
         console.error(`OpenCode database not found at ${dbPath}.`);
         process.exit(1);
       }
-      import('better-sqlite3').then((Database) => {
+      return import('better-sqlite3').then((Database) => {
         const db = new Database.default(dbPath);
         const orphans = db.prepare(
           `SELECT s.id, s.title, s.time_created FROM session s
@@ -423,6 +410,7 @@ export function createProgram(): Command {
     });
 
   registerDiff(program);
+  registerPlugins(program);
 
   return program;
 }

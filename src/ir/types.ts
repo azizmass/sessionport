@@ -1,4 +1,5 @@
-export type SourceTool = 'claude' | 'opencode' | 'codex';
+/** Open-ended because plugins add their own; the `& {}` keeps the known names in completion. */
+export type SourceTool = 'claude' | 'opencode' | 'codex' | 'cursor' | (string & {});
 
 export interface ModelInfo {
   provider: string;

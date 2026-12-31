@@ -38,6 +38,7 @@ sessionport
 ❯ Claude Code
   OpenCode
   Codex
+  Cursor
 ```
 
 **2. A whole session, or just a plan?**
@@ -227,6 +228,33 @@ Very long output is shortened: 200 lines per entry, 400 characters per line and
 50,000 lines overall. The totals always cover everything. A file counts as
 missing from a compacted session when compaction cut its path off.
 
+### `sessionport plugin` and `sessionport analyze`
+
+Plugins add sources, import targets, export formats and analyzers.
+
+```bash
+sessionport plugin install <npm-package>   # a published plugin
+sessionport plugin list                    # what each one provides, and load errors
+sessionport plugin remove <name>
+sessionport analyze <name> [source]        # run an analyzer a plugin added
+```
+
+You can also drop a `.js` or `.mjs` file into `~/.config/sessionport/plugins/`.
+Use `.mjs` on Node older than 20.19.
+
+> **A plugin is code that runs with your full user rights every time sessionport
+> starts.** It can read and change anything you can. Install only what you trust.
+> npm install scripts are turned off, but that does not make a plugin safe, and
+> plugins that need a compiled native module will not work.
+
+A plugin is an ES module whose default export is
+`{ name, readers?, importers?, renderers?, analyzers? }`. Its sources and targets
+then work like the built-in ones, in the commands and in the wizard. Built-in names
+cannot be replaced, and a plugin that fails to load is reported and skipped.
+[docs/plugins/example.mjs](https://github.com/azizmass/sessionport/blob/main/docs/plugins/example.mjs)
+is a complete one to start from; the types (`Plugin`, `Reader`, `Importer`,
+`Renderer`, `Analyzer`) are exported from `sessionport`.
+
 ## Modes
 
 | Mode | Description |
@@ -268,6 +296,7 @@ sessionport 0.3.6 or earlier cannot be opened there; import them again.
 - **Claude Code** — reads `~/.claude/projects/*/*.jsonl`
 - **OpenCode** — reads `~/.local/share/opencode/opencode.db` (SQLite, v2 and legacy sessions)
 - **Codex** — reads `~/.codex/session_index.jsonl` + rollout JSONLs
+- **Cursor** — reads `~/.config/Cursor/User/globalStorage/state.vscdb` (`~/Library/Application Support/Cursor/…` on macOS); a source only, not an import target
 
 ## Programmatic Usage
 

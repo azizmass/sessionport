@@ -1,7 +1,7 @@
 import type { SessionIR, ToolCallPart } from './types.js';
 
-const WRITERS = new Set(['write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'patch']);
-const READERS = new Set(['read', 'notebookread']);
+const WRITERS = new Set(['write', 'edit', 'multiedit', 'notebookedit', 'apply_patch', 'patch', 'edit_file_v2']);
+const READERS = new Set(['read', 'notebookread', 'read_file_v2']);
 const PATCH_FILE = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm;
 
 export interface TouchedFiles {
@@ -35,7 +35,15 @@ export function callFiles(call: ToolCallPart): TouchedFiles {
   const patched = [...text.matchAll(PATCH_FILE)].map((m) => m[1].trim()).filter((f) => !f.endsWith('...'));
   const modified = new Set(patched);
 
-  const path = input.file_path ?? input.filePath ?? input.notebook_path ?? input.path ?? compactedPath(call.input, name);
+  // relativeWorkspacePath (absolute despite its name) and targetFile are Cursor's.
+  const path =
+    input.file_path ??
+    input.filePath ??
+    input.notebook_path ??
+    input.relativeWorkspacePath ??
+    input.targetFile ??
+    input.path ??
+    compactedPath(call.input, name);
   if (typeof path === 'string' && WRITERS.has(name)) modified.add(path);
   const read = typeof path === 'string' && READERS.has(name) ? [path] : [];
   return { read, modified: [...modified] };

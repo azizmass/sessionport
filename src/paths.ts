@@ -17,6 +17,12 @@ export function codexIndexPath(): string {
   return join(codexDir(), 'session_index.jsonl');
 }
 
+/** Cursor's per-user data, where VS Code would keep its own. */
+export function cursorUserDir(): string {
+  const config = process.platform === 'darwin' ? join('Library', 'Application Support') : '.config';
+  return join(homedir(), config, 'Cursor', 'User');
+}
+
 /** sessionport's own config and state: tags, plugins, sync manifests. */
 export function sessionportDir(): string {
   return join(homedir(), '.config', 'sessionport');
