@@ -16,3 +16,8 @@ export function codexDir(): string {
 export function codexIndexPath(): string {
   return join(codexDir(), 'session_index.jsonl');
 }
+
+/** sessionport's own config and state: tags, plugins, sync manifests. */
+export function sessionportDir(): string {
+  return join(homedir(), '.config', 'sessionport');
+}
