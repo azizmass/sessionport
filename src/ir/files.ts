@@ -21,18 +21,36 @@ function compactedPath(input: unknown, name: string): string | undefined {
   return /^[^\n{]+$/.test(text) ? text : undefined;
 }
 
+/** A tool call's arguments. Codex records some of them as a JSON string. */
+export function callInput(call: ToolCallPart): Record<string, unknown> {
+  let input = call.input;
+  if (typeof input === 'string' && input.trimStart().startsWith('{')) {
+    try {
+      input = JSON.parse(input);
+    } catch {
+      // A script that merely starts with a brace.
+    }
+  }
+  return (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+}
+
+/** The apply_patch body in a tool call, or ''. Codex passes it as a bare string, or escaped inside an exec script. */
+export function patchText(call: ToolCallPart): string {
+  const values = Object.values(callInput(call));
+  return (values.length ? values : [call.input])
+    .filter((v): v is string => typeof v === 'string' && v.includes('*** Begin Patch'))
+    .map((v) =>
+      /\*\*\* Begin Patch\r?\n/.test(v) ? v : v.replace(/\\([n"\\])/g, (_, c: string) => (c === 'n' ? '\n' : c)),
+    )
+    .join('\n');
+}
+
 /** Files one tool call names: by argument, or inside an apply_patch body. */
 export function callFiles(call: ToolCallPart): TouchedFiles {
   const name = call.name.toLowerCase();
-  const input = (call.input && typeof call.input === 'object' ? call.input : {}) as Record<string, unknown>;
-
-  // Codex passes a patch as a bare string, or inside an exec script as an escaped one.
-  const text = [call.input, ...Object.values(input)]
-    .filter((v): v is string => typeof v === 'string' && v.includes('*** Begin Patch'))
-    .join('\n')
-    .replace(/\\n/g, '\n');
+  const input = callInput(call);
   // compactSession cuts a patch short and ends it with `...`; a path cut that way is not a real one.
-  const patched = [...text.matchAll(PATCH_FILE)].map((m) => m[1].trim()).filter((f) => !f.endsWith('...'));
+  const patched = [...patchText(call).matchAll(PATCH_FILE)].map((m) => m[1].trim()).filter((f) => !f.endsWith('...'));
   const modified = new Set(patched);
 
   // relativeWorkspacePath (absolute despite its name) and targetFile are Cursor's.
