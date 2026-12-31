@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, existsSync, statSync, openSync, readSync, closeSync } from 'fs';
 import { StringDecoder } from 'string_decoder';
 import { join } from 'path';
-import type { SourceTool, ModelInfo, MessageIR, PartIR, SessionIR } from '../ir/types.js';
+import type { SourceTool, ModelInfo, MessageIR, PartIR, SessionIR, TokenUsage } from '../ir/types.js';
 import type { Reader, SessionSummary } from './types.js';
 import { codexDir, codexIndexPath } from '../paths.js';
 import { cleanTitle, displayTitle, UNTITLED } from '../ir/normalize.js';
@@ -10,6 +10,14 @@ interface CodexIndexEntry {
   id: string;
   thread_name?: string;
   updated_at: string;
+}
+
+interface CodexUsage {
+  input_tokens?: number;
+  cached_input_tokens?: number;
+  cache_write_input_tokens?: number;
+  output_tokens?: number;
+  reasoning_output_tokens?: number;
 }
 
 interface CodexEvent {
@@ -29,8 +37,11 @@ interface CodexEvent {
     call_id?: string;
     name?: string;
     input?: string;
-    arguments?: string;
     text?: string;
+    /** A function_call's input; custom_tool_call uses `input`. */
+    arguments?: string;
+    model?: string;
+    info?: { total_token_usage?: CodexUsage; last_token_usage?: CodexUsage } | null;
     output?: { type: string; text: string }[] | string;
     status?: string;
     turn_id?: string;
@@ -52,6 +63,20 @@ function toolOutputText(output: unknown): string {
       .join('\n');
   }
   return '';
+}
+
+/** Codex counts cached tokens inside input and reasoning inside output; the IR keeps them apart. */
+function addUsage(tokens: TokenUsage = {}, usage: CodexUsage): TokenUsage {
+  const cacheRead = usage.cached_input_tokens ?? 0;
+  const cacheWrite = usage.cache_write_input_tokens ?? 0;
+  const reasoning = usage.reasoning_output_tokens ?? 0;
+  return {
+    input: (tokens.input ?? 0) + Math.max(0, (usage.input_tokens ?? 0) - cacheRead - cacheWrite),
+    output: (tokens.output ?? 0) + Math.max(0, (usage.output_tokens ?? 0) - reasoning),
+    reasoning: (tokens.reasoning ?? 0) + reasoning,
+    cacheRead: (tokens.cacheRead ?? 0) + cacheRead,
+    cacheWrite: (tokens.cacheWrite ?? 0) + cacheWrite,
+  };
 }
 
 function findRolloutFile(sessionId: string, root: string): string | undefined {
@@ -134,13 +159,22 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
 
   const messages: MessageIR[] = [];
   const pendingReasoning: PartIR[] = [];
+  let currentCallId = '';
+  let currentCallName = '';
+  let modelId = '';
+  let lastAssistant: MessageIR | undefined;
+  let lastTotals = '';
+
+  const pushAssistant = (message: MessageIR): void => {
+    if (modelId) message.model = { provider: modelProvider || 'openai', id: modelId };
+    messages.push(message);
+    lastAssistant = message;
+  };
   const addToAssistant = (parts: PartIR[], timestamp: number) => {
     const lastMsg = messages[messages.length - 1];
     if (lastMsg?.role === 'assistant') lastMsg.parts.push(...parts);
-    else messages.push({ id: `msg_assistant_${timestamp}`, role: 'assistant', timestamp, parts });
+    else pushAssistant({ id: `msg_assistant_${timestamp}`, role: 'assistant', timestamp, parts });
   };
-  let currentCallId = '';
-  let currentCallName = '';
 
   for (const line of readJsonlLines(filePath)) {
     lineNumber++;
@@ -163,6 +197,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
     }
 
     if (e.type === 'turn_context') {
+      modelId = e.payload?.model ?? modelId;
       continue;
     }
 
@@ -170,6 +205,16 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
     // also carry it as an encrypted response item, which has no text to read.
     if (e.type === 'event_msg' && e.payload?.type === 'agent_reasoning' && e.payload.text) {
       pendingReasoning.push({ kind: 'reasoning', text: e.payload.text, summary: e.payload.text.slice(0, 200) });
+    }
+
+    // Written after each API call, and sometimes repeated without a call in
+    // between; a repeat leaves the running total unchanged.
+    if (e.type === 'event_msg' && e.payload?.type === 'token_count' && e.payload.info?.last_token_usage) {
+      const totals = JSON.stringify(e.payload.info.total_token_usage);
+      if (totals !== lastTotals && lastAssistant) {
+        lastAssistant.tokens = addUsage(lastAssistant.tokens, e.payload.info.last_token_usage);
+      }
+      lastTotals = totals;
     }
 
     if (e.type === 'response_item') {
@@ -205,12 +250,14 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
         const role = p.role === 'developer' ? ('system' as const) : (p.role as MessageIR['role']);
         const timestamp = e.timestamp ? new Date(e.timestamp).getTime() : Date.now();
 
-        messages.push({
+        const message: MessageIR = {
           id: p.id ?? `msg_${timestamp}`,
           role,
           timestamp,
           parts: parts.length > 0 ? parts : [{ kind: 'text', text: '' }],
-        });
+        };
+        if (role === 'assistant') pushAssistant(message);
+        else messages.push(message);
       }
 
       if (p.type === 'custom_tool_call' || p.type === 'function_call') {
@@ -255,7 +302,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
   warnSkippedLines(filePath, skipped, firstSkippedLine);
 
   const model: ModelInfo | undefined = modelProvider
-    ? { provider: modelProvider === 'openai' ? 'openai' : modelProvider, id: modelProvider }
+    ? { provider: modelProvider === 'openai' ? 'openai' : modelProvider, id: modelId || modelProvider }
     : undefined;
 
   const titleFromEvents = (() => {

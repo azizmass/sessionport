@@ -7,11 +7,18 @@ export interface ModelInfo {
   variant?: string;
 }
 
+/**
+ * Counts do not overlap: input leaves out cached tokens and output leaves out
+ * reasoning, whatever the tool's own files do. A response recorded as several
+ * messages carries its usage on one of them only.
+ */
 export interface TokenUsage {
   input?: number;
   output?: number;
   reasoning?: number;
   cacheWrite?: number;
+  /** The part of cacheWrite written with a one-hour lifetime, which is billed higher. */
+  cacheWrite1h?: number;
   cacheRead?: number;
   total?: number;
 }

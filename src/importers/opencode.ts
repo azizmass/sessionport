@@ -876,7 +876,9 @@ export class OpenCodeImporter implements Importer {
               msg.tokens?.total ||
               (msg.tokens?.input || 0) +
                 (msg.tokens?.output || 0) +
-                (msg.tokens?.reasoning || 0),
+                (msg.tokens?.reasoning || 0) +
+                (msg.tokens?.cacheRead || 0) +
+                (msg.tokens?.cacheWrite || 0),
             input: msg.tokens?.input || 0,
             output: msg.tokens?.output || 0,
             reasoning: msg.tokens?.reasoning || 0,
