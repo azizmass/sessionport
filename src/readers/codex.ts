@@ -29,6 +29,8 @@ interface CodexEvent {
     call_id?: string;
     name?: string;
     input?: string;
+    arguments?: string;
+    text?: string;
     output?: { type: string; text: string }[] | string;
     status?: string;
     turn_id?: string;
@@ -159,6 +161,12 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
       continue;
     }
 
+    // Where the Codex importer keeps a ported session's reasoning. Codex's own rollouts
+    // also carry it as an encrypted response item, which has no text to read.
+    if (e.type === 'event_msg' && e.payload?.type === 'agent_reasoning' && e.payload.text) {
+      pendingReasoning.push({ kind: 'reasoning', text: e.payload.text, summary: e.payload.text.slice(0, 200) });
+    }
+
     if (e.type === 'response_item') {
       const p = e.payload;
       if (!p) continue;
@@ -195,7 +203,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
         });
       }
 
-      if (p.type === 'custom_tool_call') {
+      if (p.type === 'custom_tool_call' || p.type === 'function_call') {
         if (p.call_id) currentCallId = p.call_id;
         if (p.name) currentCallName = p.name;
 
@@ -203,7 +211,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
           kind: 'tool_call',
           id: p.call_id ?? `call_${Date.now()}`,
           name: p.name ?? 'unknown',
-          input: p.input ?? {},
+          input: p.input ?? p.arguments ?? {},
         };
 
         const timestamp = e.timestamp ? new Date(e.timestamp).getTime() : Date.now();
@@ -220,7 +228,7 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
         }
       }
 
-      if (p.type === 'custom_tool_call_output') {
+      if (p.type === 'custom_tool_call_output' || p.type === 'function_call_output') {
         const outputText = toolOutputText(p.output);
 
         const resultPart: PartIR = {
