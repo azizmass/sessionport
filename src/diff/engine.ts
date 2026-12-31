@@ -1,4 +1,5 @@
 import type { MessageIR, SessionIR, TokenUsage, ToolCallPart, ToolResultPart } from '../ir/types.js';
+import { sessionUsage } from '../analytics/usage.js';
 import { touchedFiles } from '../ir/files.js';
 import { toolInput, translateToolCall } from '../importers/tools.js';
 import { clean } from './blocks.js';
@@ -225,7 +226,12 @@ function compareMetrics(a: SessionIR, b: SessionIR, entriesA: DiffEntry[], entri
     metric('Reasoning tokens', (s) => sumTokens(s.messages, 'reasoning')),
     metric('Cache read tokens', (s) => sumTokens(s.messages, 'cacheRead')),
     metric('Cache write tokens', (s) => sumTokens(s.messages, 'cacheWrite')),
-    // Codex records no usage and a compacted copy keeps the original's, so this is the
+    metric('Estimated cost (USD)', (s) => {
+      // A partly priced total would look like a cheaper session, so it counts as unknown.
+      const { cost, tokens, unpricedTokens } = sessionUsage(s);
+      return cost === null || tokens.total === 0 || unpricedTokens > 0 ? undefined : cost;
+    }),
+    // An older session can lack usage, and a compacted copy keeps the original's, so this is the
     // only row that says how much context the transcript itself would take.
     metric('Transcript size (≈ tokens, chars/4)', (_, entries) =>
       Math.round(entries.reduce((sum, e) => sum + e.body.length, 0) / 4),

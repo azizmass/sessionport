@@ -206,7 +206,7 @@ sessionport cleanup opencode --dry-run  # list without deleting
 ### `sessionport diff <session-a> <session-b>`
 
 Compare two sessions, from the same tool or different ones: which messages, tool
-calls and files were added, removed or changed, how the token counts differ, and
+calls and files were added, removed or changed, how tokens and estimated cost differ, and
 a line-by-line diff. Messages are matched by content, so a session and its
 imported copy line up.
 
