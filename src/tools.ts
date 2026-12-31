@@ -136,11 +136,13 @@ export interface LoadedSession {
 
 /**
  * Read sessions one at a time across tools. A tool that is not installed or a
- * session that cannot be read is reported and skipped, not fatal.
+ * session that cannot be read is reported and skipped, not fatal. `accept` leaves
+ * sessions out before they are read.
  */
 export function* readSessions(
   tools: string[] = sourceNames(),
   onError: (message: string) => void = (m) => console.error(m),
+  accept: (summary: SessionSummary) => boolean = () => true,
 ): Generator<LoadedSession> {
   for (const tool of tools) {
     const reader = getReader(tool);
@@ -152,6 +154,7 @@ export function* readSessions(
       continue;
     }
     for (const summary of summaries) {
+      if (!accept(summary)) continue;
       let session: SessionIR;
       try {
         session = reader.readSession(summary.id);

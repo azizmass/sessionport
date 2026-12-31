@@ -277,6 +277,29 @@ to refresh it. `--source` rebuilds it from that tool alone. The HTML view is one
 offline file that draws the most connected nodes and searches all of them.
 Exports contain session titles and file paths, so read them before sharing.
 
+### `sessionport analytics`
+
+Token usage, estimated cost and activity across every session: totals, tokens per
+day, breakdowns by tool, model and session, top tools, most-modified files and the
+words your prompts use most. Everything is computed locally.
+
+```bash
+sessionport analytics                                  # all sessions, in the terminal
+sessionport analytics --period 7d --source claude      # one tool, last 7 days (h, d or w)
+sessionport analytics --format csv --out usage.csv     # or --format json
+```
+
+Cost is an estimate at API list prices, not what a subscription charges. Tokens of
+a model without a price are left out, marked `+` (or `unknown`), and the model is
+listed. Add or replace prices, in USD per million tokens, in
+`~/.config/sessionport/pricing.json` or a file passed with `--pricing`:
+
+```json
+{ "my-model": { "input": 1, "output": 5, "cacheRead": 0.1, "cacheWrite": 1.25 } }
+```
+
+A session imported from another tool counts in both tools.
+
 ## Modes
 
 | Mode | Description |

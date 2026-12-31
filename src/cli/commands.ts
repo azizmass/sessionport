@@ -18,6 +18,7 @@ import { printActivation } from './activate.js';
 import { registerDiff } from './diff.js';
 import { registerPlugins } from './plugins.js';
 import { registerGraph } from './graph.js';
+import { registerAnalytics } from './analytics.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -414,5 +415,6 @@ export function createProgram(): Command {
   registerPlugins(program);
   registerGraph(program);
 
+  registerAnalytics(program);
   return program;
 }
