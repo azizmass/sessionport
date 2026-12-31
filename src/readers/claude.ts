@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from 'fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 import type { SourceTool, ModelInfo, TokenUsage, MessageIR, PartIR, SessionIR } from '../ir/types.js';
 import type { Reader, SessionSummary } from './types.js';
@@ -23,7 +23,7 @@ interface ClaudeEvent {
     content: string | ClaudeContentBlock[];
     model?: string;
     id?: string;
-    usage?: { input_tokens: number; output_tokens: number };
+    usage?: ClaudeUsage;
     stop_reason?: string;
   };
   cwd?: string;
@@ -37,6 +37,15 @@ interface ClaudeEvent {
   isSidechain?: boolean;
   content?: string;
   [key: string]: unknown;
+}
+
+interface ClaudeUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  output_tokens_details?: { thinking_tokens?: number } | null;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_creation?: { ephemeral_1h_input_tokens?: number } | null;
 }
 
 interface ClaudeContentBlock {
@@ -70,14 +79,15 @@ function parseModel(modelStr?: string): ModelInfo | undefined {
   return { provider: 'anthropic', id: modelStr };
 }
 
-function parseTokens(usage?: {
-  input_tokens?: number;
-  output_tokens?: number;
-}): TokenUsage | undefined {
-  if (!usage) return undefined;
+function parseTokens(usage: ClaudeUsage): TokenUsage {
+  const reasoning = usage.output_tokens_details?.thinking_tokens ?? 0;
   return {
     input: usage.input_tokens,
-    output: usage.output_tokens,
+    output: Math.max(0, (usage.output_tokens ?? 0) - reasoning),
+    reasoning,
+    cacheRead: usage.cache_read_input_tokens,
+    cacheWrite: usage.cache_creation_input_tokens,
+    cacheWrite1h: usage.cache_creation?.ephemeral_1h_input_tokens,
   };
 }
 
@@ -167,6 +177,7 @@ function parseClaudeEvents(filePath: string, content: string): SessionIR {
   const events: ClaudeEvent[] = parseJsonlLines(lines);
 
   const messages: MessageIR[] = [];
+  const byResponse = new Map<string, MessageIR>();
   let sessionId = '';
   let cwd = '';
   let model: ModelInfo | undefined;
@@ -219,7 +230,7 @@ function parseClaudeEvents(filePath: string, content: string): SessionIR {
         model = parseModel(e.message.model);
       }
 
-      messages.push({
+      const message: MessageIR = {
         id: e.uuid ?? `assistant_${e.timestamp ?? Date.now()}`,
         parentId: e.parentUuid,
         role: 'assistant',
@@ -228,7 +239,16 @@ function parseClaudeEvents(filePath: string, content: string): SessionIR {
         tokens: e.message.usage ? parseTokens(e.message.usage) : undefined,
         finishReason: e.message.stop_reason,
         parts,
-      });
+      };
+      messages.push(message);
+
+      // Claude writes one line per content block and repeats the whole
+      // response's usage on each, so only the last line keeps it.
+      if (e.message.id && message.tokens) {
+        const earlier = byResponse.get(e.message.id);
+        if (earlier) delete earlier.tokens;
+        byResponse.set(e.message.id, message);
+      }
     }
   }
 
@@ -255,6 +275,17 @@ function parseClaudeEvents(filePath: string, content: string): SessionIR {
     updatedAt,
     messages,
   };
+}
+
+/** Transcripts of the subagents a session started. Claude keeps them in a folder next to the session file. */
+export function* readClaudeSubagents(sessionPath: string): Generator<SessionIR> {
+  const dir = join(sessionPath.replace(/\.jsonl$/, ''), 'subagents');
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { recursive: true, encoding: 'utf-8' })) {
+    if (!entry.endsWith('.jsonl')) continue;
+    const filePath = join(dir, entry);
+    yield parseClaudeEvents(filePath, readFileSync(filePath, 'utf-8'));
+  }
 }
 
 export class ClaudeReader implements Reader {

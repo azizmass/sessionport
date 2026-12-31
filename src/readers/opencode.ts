@@ -46,6 +46,9 @@ export interface OpenCodeMessageData {
     id?: string;
     variant?: string;
   };
+  /** Assistant messages of the legacy tables name their model here, not in `model`. */
+  providerID?: string;
+  modelID?: string;
   tokens?: {
     total?: number;
     input?: number;
@@ -294,13 +297,24 @@ function v2ContentToParts(
   return parts;
 }
 
-function v2MessageToIR(row: OpenCodeMessageV2Row): MessageIR | null {
+function legacyModel(data: OpenCodeMessageData): ModelInfo | undefined {
+  const id = data.model?.modelID ?? data.model?.id ?? data.modelID;
+  const provider = data.model?.providerID ?? data.providerID;
+  if (!id && !provider) return undefined;
+  return { provider: provider ?? 'unknown', id: id ?? 'unknown', variant: data.model?.variant };
+}
+
+function v2MessageToIR(
+  row: OpenCodeMessageV2Row,
+  storedParts?: OpenCodeV2Content[],
+): MessageIR | null {
   let data: OpenCodeV2Data;
   try {
     data = JSON.parse(row.data) as OpenCodeV2Data;
   } catch {
     return null;
   }
+  if (!data.content?.length && storedParts) data.content = storedParts;
 
   const timestamp = data.time?.created ?? row.time_created;
 
@@ -329,7 +343,7 @@ function v2MessageToIR(row: OpenCodeMessageV2Row): MessageIR | null {
   if (row.type !== 'assistant') return null;
 
   const parts = v2ContentToParts(row, data);
-  if (parts.length === 0) return null;
+  if (parts.length === 0 && !data.tokens) return null;
 
   const tokens: TokenUsage | undefined = data.tokens
     ? {
@@ -358,12 +372,34 @@ function v2MessageToIR(row: OpenCodeMessageV2Row): MessageIR | null {
   };
 }
 
+/** Newer OpenCode versions leave a message's `content` empty and store it as rows of `session_part`. */
+function readV2Parts(db: Database.Database, sessionId: string): Map<string, OpenCodeV2Content[]> {
+  const parts = new Map<string, OpenCodeV2Content[]>();
+  if (!hasTable(db, 'session_part')) return parts;
+  const rows = db
+    .prepare('SELECT message_id, data FROM session_part WHERE session_id = ? ORDER BY message_id, ordinal')
+    .iterate(sessionId) as Iterable<{ message_id: string; data: string }>;
+  for (const row of rows) {
+    let content: OpenCodeV2Content;
+    try {
+      content = JSON.parse(row.data) as OpenCodeV2Content;
+    } catch {
+      continue;
+    }
+    const list = parts.get(row.message_id);
+    if (list) list.push(content);
+    else parts.set(row.message_id, [content]);
+  }
+  return parts;
+}
+
 function buildV2Session(
   row: OpenCodeSessionV2Row,
   rows: OpenCodeMessageV2Row[],
+  storedParts: Map<string, OpenCodeV2Content[]> = new Map(),
 ): SessionIR {
   const messages = rows
-    .map(v2MessageToIR)
+    .map((message) => v2MessageToIR(message, storedParts.get(message.id)))
     .filter((message): message is MessageIR => message !== null);
 
   let model = parseModel(row.model);
@@ -549,7 +585,9 @@ export class OpenCodeReader implements Reader {
 
           // A migrated session can exist in both tables; its v2 projection is
           // authoritative once it has messages, but older sessions have none.
-          if (messageRows.length > 0) return buildV2Session(row, messageRows);
+          if (messageRows.length > 0) {
+            return buildV2Session(row, messageRows, readV2Parts(db, id));
+          }
         }
       }
 
@@ -621,13 +659,8 @@ export class OpenCodeReader implements Reader {
           }
         }
 
-        if (!model && mData.model) {
-          model = {
-            provider: mData.model.providerID,
-            id: mData.model.modelID ?? mData.model.id ?? 'unknown',
-            variant: mData.model.variant,
-          };
-        }
+        const messageModel = legacyModel(mData);
+        model ??= messageModel;
 
         const tokens: TokenUsage | undefined = mData.tokens
           ? {
@@ -645,13 +678,7 @@ export class OpenCodeReader implements Reader {
           parentId: mData.parentID,
           role: mData.role as MessageIR['role'],
           timestamp: mData.time?.created ?? mr.time_created,
-          model: mData.model
-            ? {
-                provider: mData.model.providerID,
-                id: mData.model.modelID ?? mData.model.id ?? 'unknown',
-                variant: mData.model.variant,
-              }
-            : undefined,
+          model: messageModel,
           tokens,
           finishReason: mData.finish,
           parts: irParts,

@@ -317,7 +317,9 @@ export class ClaudeImporter implements Importer {
             ...(messageModel ? { model: messageModel } : {}),
             usage: {
               input_tokens: msg.tokens?.input || 0,
-              output_tokens: msg.tokens?.output || 0,
+              output_tokens: (msg.tokens?.output || 0) + (msg.tokens?.reasoning || 0),
+              cache_read_input_tokens: msg.tokens?.cacheRead || 0,
+              cache_creation_input_tokens: msg.tokens?.cacheWrite || 0,
             },
             stop_reason: pairs.length > 0 ? 'tool_use' : (msg.finishReason || 'end_turn'),
             stop_sequence: null,
