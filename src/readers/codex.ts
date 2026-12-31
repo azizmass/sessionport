@@ -164,9 +164,13 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
   let modelId = '';
   let lastAssistant: MessageIR | undefined;
   let lastTotals = '';
+  /** Usage recorded before the first assistant message exists. */
+  let earlyTokens: TokenUsage | undefined;
 
   const pushAssistant = (message: MessageIR): void => {
     if (modelId) message.model = { provider: modelProvider || 'openai', id: modelId };
+    message.tokens = earlyTokens;
+    earlyTokens = undefined;
     messages.push(message);
     lastAssistant = message;
   };
@@ -211,8 +215,10 @@ function parseCodexJsonl(filePath: string, threadName?: string): SessionIR {
     // between; a repeat leaves the running total unchanged.
     if (e.type === 'event_msg' && e.payload?.type === 'token_count' && e.payload.info?.last_token_usage) {
       const totals = JSON.stringify(e.payload.info.total_token_usage);
-      if (totals !== lastTotals && lastAssistant) {
-        lastAssistant.tokens = addUsage(lastAssistant.tokens, e.payload.info.last_token_usage);
+      if (totals !== lastTotals) {
+        const tokens = addUsage(lastAssistant ? lastAssistant.tokens : earlyTokens, e.payload.info.last_token_usage);
+        if (lastAssistant) lastAssistant.tokens = tokens;
+        else earlyTokens = tokens;
       }
       lastTotals = totals;
     }
