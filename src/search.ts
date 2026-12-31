@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { delegatedAgents, sessionModels } from './ir/facets.js';
 import { callFiles, callInput } from './ir/files.js';
 import { typedText } from './ir/normalize.js';
 import type { MessageIR, SessionIR, ToolCallPart } from './ir/types.js';
@@ -9,13 +10,14 @@ import { sessionKey, sessionsWithTag } from './tags/store.js';
 import { getReader, sourceNames } from './tools.js';
 
 /** Raise when the schema, or what goes in a row, changes: the index is then built again. */
-const VERSION = 1;
+const VERSION = 2;
 const SCHEMA = `
   DROP TABLE IF EXISTS session;
   DROP TABLE IF EXISTS message;
   CREATE TABLE session (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, session_id TEXT NOT NULL, stamp TEXT NOT NULL,
-    title TEXT NOT NULL, updated_at INTEGER NOT NULL, cwd TEXT,
+    title TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, cwd TEXT,
+    models TEXT NOT NULL, agents TEXT NOT NULL,
     UNIQUE (source, session_id)
   );
   CREATE VIRTUAL TABLE message USING fts5(
@@ -60,6 +62,8 @@ export interface IndexResult {
 }
 
 export interface SearchFilters extends IndexOptions {
+  /** False searches what is indexed already, without looking for changes first. */
+  refresh?: boolean;
   tag?: string;
   limit?: number;
   /** More words for what the query is about, for example from a model. */
@@ -82,8 +86,12 @@ interface SessionRow {
   session_id: string;
   stamp: string;
   title: string;
+  created_at: number;
   updated_at: number;
   cwd: string | null;
+  /** JSON arrays. */
+  models: string;
+  agents: string;
 }
 
 /** Every session of a source with a string that changes when the session does. */
@@ -162,6 +170,17 @@ function lastUsed(session: SessionIR): number {
   return Math.trunc(last || session.updatedAt || 0);
 }
 
+function firstUsed(session: SessionIR): number {
+  const first = session.messages.reduce((min, m) => (m.timestamp > 0 && m.timestamp < min ? m.timestamp : min), Infinity);
+  return Math.trunc(first < Infinity ? first : session.createdAt || 0);
+}
+
+/** The agent that ran the session, where the tool records it, and those it delegated to. */
+function agentNames(session: SessionIR): string[] {
+  const own = session.metadata?.agent;
+  return [...new Set([...(typeof own === 'string' ? [own] : []), ...delegatedAgents(session)])];
+}
+
 /** Rowids of a session's messages. BigInt, as better-sqlite3 binds a number as REAL and FTS5 ignores those. */
 function rowRange(id: number): [bigint, bigint] {
   return [BigInt(id * ROWS), BigInt(id * ROWS + ROWS - 1)];
@@ -173,9 +192,11 @@ function updateOpenIndex(db: Database.Database, options: IndexOptions): IndexRes
 
   const findSession = db.prepare('SELECT id, stamp FROM session WHERE source = ? AND session_id = ?');
   const putSession = db.prepare(
-    `INSERT INTO session (source, session_id, stamp, title, updated_at, cwd) VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO session (source, session_id, stamp, title, created_at, updated_at, cwd, models, agents)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (source, session_id) DO UPDATE SET
-       stamp = excluded.stamp, title = excluded.title, updated_at = excluded.updated_at, cwd = excluded.cwd
+       stamp = excluded.stamp, title = excluded.title, created_at = excluded.created_at, updated_at = excluded.updated_at,
+       cwd = excluded.cwd, models = excluded.models, agents = excluded.agents
      RETURNING id`,
   );
   const dropSession = db.prepare('DELETE FROM session WHERE id = ?');
@@ -188,7 +209,10 @@ function updateOpenIndex(db: Database.Database, options: IndexOptions): IndexRes
     const old = findSession.get(source, id) as SessionRow | undefined;
     // Another process indexed it while this one was reading.
     if (old?.stamp === stamp) return;
-    const saved = putSession.get(source, id, stamp, session.title, lastUsed(session), session.cwd ?? null);
+    const saved = putSession.get(
+      source, id, stamp, session.title, firstUsed(session), lastUsed(session), session.cwd ?? null,
+      JSON.stringify(sessionModels(session)), JSON.stringify(agentNames(session)),
+    );
     const [first, last] = rowRange((saved as SessionRow).id);
     if (old) dropMessages.run(first, last);
     putMessage.run(first, session.title, '', '', '', '');
@@ -249,6 +273,36 @@ export function updateIndex(options: IndexOptions = {}): IndexResult {
   const db = openIndex();
   try {
     return updateOpenIndex(db, options);
+  } finally {
+    db.close();
+  }
+}
+
+export interface IndexedSession {
+  source: string;
+  sessionId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  cwd?: string;
+  models: string[];
+  agents: string[];
+}
+
+/** Every session in the index as it was last read, without reading any session. */
+export function indexedSessions(): IndexedSession[] {
+  const db = openIndex();
+  try {
+    return (db.prepare('SELECT * FROM session').all() as SessionRow[]).map((row) => ({
+      source: row.source,
+      sessionId: row.session_id,
+      title: row.title,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      cwd: row.cwd ?? undefined,
+      models: JSON.parse(row.models),
+      agents: JSON.parse(row.agents),
+    }));
   } finally {
     db.close();
   }
@@ -333,7 +387,7 @@ function rank(db: Database.Database, concepts: Concept[], sessions: Map<number, 
     .slice(0, limit);
 }
 
-/** Sessions about `query`, best first. Updates the index before looking. */
+/** Sessions about `query`, best first. Updates the index before looking, unless `refresh` is false. */
 export function searchSessions(query: string, filters: SearchFilters = {}): SearchHit[] {
   const concepts = parseQuery(query, filters.extraTerms ?? []);
   if (concepts.length === 0) return [];
@@ -342,7 +396,7 @@ export function searchSessions(query: string, filters: SearchFilters = {}): Sear
 
   const db = openIndex();
   try {
-    updateOpenIndex(db, filters);
+    if (filters.refresh !== false) updateOpenIndex(db, filters);
     return db.transaction(() => {
       const sessions = new Map(
         (db.prepare('SELECT * FROM session').all() as SessionRow[])

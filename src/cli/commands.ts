@@ -23,6 +23,7 @@ import { getTags, sessionKey, sessionsWithTag } from '../tags/store.js';
 import { registerTags } from './tags.js';
 import { registerSync } from './sync.js';
 import { registerRun, rememberImport } from './run.js';
+import { registerHub } from './hub.js';
 
 // dist/ mirrors src/, so package.json sits two levels up either way.
 function packageVersion(): string {
@@ -421,6 +422,7 @@ export function createProgram(): Command {
   registerTags(program);
   registerSync(program);
   registerRun(program);
+  registerHub(program);
 
   return program;
 }

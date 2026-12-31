@@ -465,6 +465,39 @@ and does everything now, so for a schedule without an open terminal use cron:
 
 An invalid edit while watching is reported, and the previous config stays in use.
 
+### `sessionport hub`
+
+Browse, search and manage the sessions of all tools in the browser: filters by
+tool, date, model, agent and tag, a tag cloud, full-text search, a preview, and
+exports of one or many sessions.
+
+```bash
+sessionport hub --open                 # read-only, on http://127.0.0.1:4664
+sessionport hub --open --allow-write   # also import, delete and tag
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `-p, --port` | `4664` | Port, `0` for any free one |
+| `--host` | `127.0.0.1` | Address to listen on |
+| `--allow-write` | — | Allow importing, deleting and tagging |
+| `--open` | — | Open it in the browser |
+| `--restore <name>` | — | Put back a deleted session and exit |
+
+Open the link it prints: it carries an access token that is new on every start.
+The first start reads every session to build the search index, which can take a
+minute; the list is usable meanwhile.
+
+Deleted sessions move to `~/.config/sessionport/trash`, one folder each. Undo in
+the page, or `sessionport hub --restore <folder name>`, puts them back. Close a
+session in its tool before you delete it, or the tool may write it again. A
+session you pushed with `sessionport sync` stays in the backup, and the next pull
+brings it back.
+
+To use the hub from another machine, prefer an SSH tunnel
+(`ssh -L 4664:127.0.0.1:4664 you@machine`). With `--host 0.0.0.0` it is served
+over plain HTTP, and anyone who gets the link can read your sessions.
+
 ## Modes
 
 | Mode | Description |

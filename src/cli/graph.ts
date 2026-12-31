@@ -83,11 +83,12 @@ function writePrivate(path: string, content: string): void {
   console.log(`Written: ${path}`);
 }
 
-function openFile(path: string): void {
+/** Open a file or an address in the default application. */
+export function openFile(path: string): void {
   const opener = { darwin: 'open', win32: 'explorer.exe' }[process.platform as string] ?? 'xdg-open';
   const child = spawn(opener, [path], { detached: true, stdio: 'ignore' });
   child.on('error', () => {
-    console.error(`Could not start ${opener}. Open the file yourself: ${path}`);
+    console.error(`Could not start ${opener}. Open it yourself: ${path}`);
     process.exitCode = 1;
   });
   child.unref();
