@@ -1,41 +1,40 @@
 import { select, input, confirm } from '@inquirer/prompts';
-import { ClaudeReader } from '../readers/claude.js';
-import { OpenCodeReader } from '../readers/opencode.js';
-import { CodexReader } from '../readers/codex.js';
-import type { Reader } from '../readers/types.js';
 import { compactSession } from '../render/compact.js';
-import { renderJson } from '../render/json.js';
-import { renderMarkdown } from '../render/markdown.js';
-import { renderSeed } from '../render/seeds.js';
-import type { SeedTarget } from '../render/seeds.js';
-import { ClaudeImporter } from '../importers/claude.js';
-import { OpenCodeImporter } from '../importers/opencode.js';
-import { CodexImporter } from '../importers/codex.js';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, resolve } from 'path';
 import { displayTitle, formatSessionTime } from '../ir/normalize.js';
 import { printActivation } from './activate.js';
 import { extractPlans, selectPlans } from '../ir/plan.js';
 import { planSession, renderPlanMarkdown } from '../render/plan.js';
+import { fileId, getImporter, getReader, getRenderer, importerNames, rendererNames, sourceNames } from '../tools.js';
+import { writeOutput } from './commands.js';
+
+const TOOL_LABELS: Record<string, string> = {
+  claude: 'Claude Code',
+  opencode: 'OpenCode',
+  codex: 'Codex',
+  cursor: 'Cursor',
+};
+const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name;
+
+const SEEDS = ['opencode', 'claude', 'codex', 'generic'];
+
+function rendererLabel(target: string): string {
+  if (target === 'json') return '📄 Portable JSON (.session.json)';
+  if (target === 'markdown') return '📄 Readable markdown (.md)';
+  if (target === 'generic') return '🌱 Seed prompt (generic)';
+  if (SEEDS.includes(target)) return `🌱 Seed prompt for ${toolLabel(target)}`;
+  return `📄 ${target} (.${getRenderer(target).extension})`;
+}
 
 export async function runWizard(): Promise<void> {
   const sourceVal = await select<string>({
     message: 'Select source tool:',
     loop: false,
-    choices: [
-      { name: 'Claude Code', value: 'claude' },
-      { name: 'OpenCode', value: 'opencode' },
-      { name: 'Codex', value: 'codex' },
-    ],
+    choices: sourceNames().map((value) => ({ name: toolLabel(value), value })),
   });
 
-  let reader: Reader;
-  switch (sourceVal) {
-    case 'claude': reader = new ClaudeReader(); break;
-    case 'opencode': reader = new OpenCodeReader(); break;
-    case 'codex': reader = new CodexReader(); break;
-    default: throw new Error(`Unknown source: ${sourceVal}`);
-  }
+  const reader = getReader(sourceVal);
 
   const sessions = reader.listSessions();
   if (sessions.length === 0) {
@@ -123,16 +122,9 @@ export async function runWizard(): Promise<void> {
     message: 'Target:',
     loop: false,
     choices: [
-      { name: '📥 Import into Claude Code', value: 'import-claude' },
-      { name: '📥 Import into OpenCode', value: 'import-opencode' },
-      { name: '📥 Import into Codex', value: 'import-codex' },
+      ...importerNames().map((name) => ({ name: `📥 Import into ${toolLabel(name)}`, value: `import:${name}` })),
       { name: '───── Export to file ─────', value: '-sep-' },
-      { name: '📄 Portable JSON (.session.json)', value: 'json' },
-      { name: '📄 Readable markdown (.md)', value: 'markdown' },
-      { name: '🌱 Seed prompt for OpenCode', value: 'opencode' },
-      { name: '🌱 Seed prompt for Claude Code', value: 'claude' },
-      { name: '🌱 Seed prompt for Codex', value: 'codex' },
-      { name: '🌱 Seed prompt (generic)', value: 'generic' },
+      ...rendererNames().map((value) => ({ name: rendererLabel(value), value })),
     ],
   });
 
@@ -143,11 +135,10 @@ export async function runWizard(): Promise<void> {
 
   const finalSession = mode === 'compacted' ? compactSession(sourceSession) : sourceSession;
 
-  if (target.startsWith('import-')) {
-    const importTarget = target.replace('import-', '');
-    await doImport(finalSession, importTarget);
+  if (target.startsWith('import:')) {
+    await doImport(finalSession, target.slice('import:'.length));
   } else {
-    await doExport(finalSession, target as SeedTarget | 'json' | 'markdown', mode);
+    await doExport(finalSession, target, mode);
   }
 }
 
@@ -169,9 +160,11 @@ async function doPlan(
     message: 'Send the plan to:',
     loop: false,
     choices: [
-      { name: '📥 OpenCode', value: 'opencode' },
-      { name: '📥 Claude Code', value: 'claude' },
-      { name: '📥 Codex', value: 'codex' },
+      // OpenCode first: it is where plans usually go.
+      ...['opencode', ...importerNames().filter((n) => n !== 'opencode')].map((value) => ({
+        name: `📥 ${toolLabel(value)}`,
+        value,
+      })),
       { name: '📄 Markdown file', value: 'markdown' },
     ],
   });
@@ -180,7 +173,7 @@ async function doPlan(
     const outDir = await input({ message: 'Output directory:', default: './export' });
     const resolvedDir = resolve(outDir);
     if (!existsSync(resolvedDir)) mkdirSync(resolvedDir, { recursive: true });
-    const outPath = join(resolvedDir, `${session.id.slice(0, 12)}_plan.md`);
+    const outPath = join(resolvedDir, `${fileId(session).replace(/[^a-z0-9_-]/gi, '_')}_plan.md`);
     writeFileSync(outPath, renderPlanMarkdown(session, plans), 'utf-8');
     console.log(`\n✅ Plan written: ${outPath}`);
     return;
@@ -191,38 +184,13 @@ async function doPlan(
 
 async function doImport(session: import('../ir/types.js').SessionIR, target: string): Promise<void> {
   try {
-    let result;
-    switch (target) {
-      case 'claude': {
-        const importer = new ClaudeImporter();
-        result = importer.importSession(session);
-        console.log(`\n✅ Session imported into Claude Code!`);
-        console.log(`   Title: "${session.title}"`);
-        console.log(`   Messages: ${result.messageCount}`);
-        console.log(`   File: ${result.path}`);
-        printActivation('claude', result);
-        break;
-      }
-      case 'opencode': {
-        const importer = new OpenCodeImporter();
-        result = importer.importSession(session);
-        console.log(`\n✅ Session imported into OpenCode!`);
-        console.log(`   Title: "${session.title}"`);
-        console.log(`   Messages: ${result.messageCount}`);
-        printActivation('opencode', result);
-        console.log(`   (DB backup saved at: opencode.db.sessionport-backup)`);
-        break;
-      }
-      case 'codex': {
-        const importer = new CodexImporter();
-        result = importer.importSession(session);
-        console.log(`\n✅ Session imported into Codex!`);
-        console.log(`   Title: "${session.title}"`);
-        console.log(`   Messages: ${result.messageCount}`);
-        printActivation('codex', result);
-        break;
-      }
-    }
+    const result = getImporter(target).importSession(session);
+    console.log(`\n✅ Session imported into ${toolLabel(target)}!`);
+    console.log(`   Title: "${session.title}"`);
+    console.log(`   Messages: ${result.messageCount}`);
+    if (result.path && target !== 'opencode' && target !== 'codex') console.log(`   File: ${result.path}`);
+    printActivation(target, result);
+    if (target === 'opencode') console.log(`   (DB backup saved at: opencode.db.sessionport-backup)`);
   } catch (err) {
     console.error(`\n❌ Import failed: ${(err as Error).message}`);
   }
@@ -230,7 +198,7 @@ async function doImport(session: import('../ir/types.js').SessionIR, target: str
 
 async function doExport(
   session: import('../ir/types.js').SessionIR,
-  target: SeedTarget | 'json' | 'markdown',
+  target: string,
   mode: string,
 ): Promise<void> {
   const outDir = await input({
@@ -238,23 +206,11 @@ async function doExport(
     default: './export',
   });
 
-  const resolvedDir = resolve(outDir);
-  if (!existsSync(resolvedDir)) mkdirSync(resolvedDir, { recursive: true });
+  const baseName = `${session.sourceTool}_${fileId(session)}_${mode}`;
+  const outPath = writeOutput(session, getRenderer(target), baseName, outDir, mode === 'compacted');
 
-  const baseName = `${session.sourceTool}_${session.id.slice(0, 12)}_${mode}`.replace(/[^a-z0-9_-]/g, '_');
-  const seedTargets = new Set<string>(['opencode', 'claude', 'codex', 'generic']);
-
-  if (target === 'json') {
-    const outPath = join(resolvedDir, `${baseName}.session.json`);
-    writeFileSync(outPath, renderJson(session), 'utf-8');
-    console.log(`\n📄 JSON session exported:\n   ${outPath}`);
-  } else if (target === 'markdown') {
-    const outPath = join(resolvedDir, `${baseName}.md`);
-    writeFileSync(outPath, renderMarkdown(session, { compacted: mode === 'compacted' }), 'utf-8');
-    console.log(`\n📄 Markdown transcript exported:\n   ${outPath}`);
-  } else if (seedTargets.has(target)) {
-    const outPath = join(resolvedDir, `${baseName}_to_${target}.seed.md`);
-    writeFileSync(outPath, renderSeed(session, target as SeedTarget), 'utf-8');
-    console.log(`\n🌱 Seed prompt for ${target} exported:\n   ${outPath}`);
-  }
+  if (target === 'json') console.log(`\n📄 JSON session exported:\n   ${outPath}`);
+  else if (target === 'markdown') console.log(`\n📄 Markdown transcript exported:\n   ${outPath}`);
+  else if (SEEDS.includes(target)) console.log(`\n🌱 Seed prompt for ${target} exported:\n   ${outPath}`);
+  else console.log(`\n📄 ${target} exported:\n   ${outPath}`);
 }
