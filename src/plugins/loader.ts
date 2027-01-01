@@ -103,7 +103,7 @@ function npm(command: 'install' | 'uninstall', spec: string): void {
   // Options go before `--`: after it npm takes them for package names. Those after
   // the first undo settings in a user's .npmrc that would put the package elsewhere.
   const options = [
-    '--ignore-scripts', '--no-global', '--location=project', '--save-prod', '--no-save-dev', '--no-dry-run',
+    '--ignore-scripts', '--no-global', '--location=project', '--no-save-dev', '--no-dry-run',
     '--no-audit', '--no-fund', '--prefix', pluginsDir(),
   ];
   execFileSync('npm', [command, ...options, '--', spec], {
