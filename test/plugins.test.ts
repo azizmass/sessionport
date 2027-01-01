@@ -51,7 +51,7 @@ beforeAll(async () => {
     join(pkg, 'main.js'),
     `export default { name: 'shout', renderers: [{ target: 'shout', extension: 'txt', render: (s) => s.title.toUpperCase() }] };`,
   );
-  execFileSync('npm', ['pack', '--silent'], { cwd: pkg, env: { ...process.env, HOME: home } });
+  execFileSync('npm', ['pack', '--silent', '--no-dry-run'], { cwd: pkg, env: { ...process.env, HOME: home } });
   const tarball = readFileSync(join(pkg, readdirSync(pkg).find((f) => f.endsWith('.tgz'))!));
 
   registry = createServer((req, res) => {

@@ -390,6 +390,8 @@ export async function startHub({ host = '127.0.0.1', port = 0, allowWrite = fals
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: messageOf(err) }));
     });
   });
+  // Node's 5 s default can close a connection just as a busy client reuses it.
+  server.keepAliveTimeout = 60_000;
 
   try {
     await new Promise<void>((resolve, reject) => {
